@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "triagelab"
+version = "0.1.0.dev0"
+description = "BMC & server fault-injection / triage sandbox: practice Redfish, IPMI, I2C, PCIe and log diagnostics without hardware."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [{ name = "triagelab contributors" }]
+keywords = ["bmc", "redfish", "ipmi", "i2c", "pcie", "troubleshooting", "training", "sandbox"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: POSIX :: Linux",
+  "Topic :: Education",
+  "Topic :: System :: Hardware",
+]
+dependencies = [
+  "pydantic>=2.6",
+  "pyyaml>=6.0",
+  "typer>=0.12",
+  "rich>=13.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+lab = "triagelab.cli.main:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/triagelab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

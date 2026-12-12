@@ -1,0 +1,213 @@
+# Healthy baseline for node01.
+# All names, part numbers and IDs are made up. Vendor 0xF1A0 is fictional.
+
+node_id: node01
+
+system:
+  id: node01
+  model: Sandbox Compute Node SCN-1
+  serial: SBX0000001
+  bios_version: SBX-BIOS 2.3.1
+  power_state: "On"
+  boot_progress: OSRunning
+  post_code: 0x00
+  os_name: Sandbox Linux 6.8.0-sbx
+  cpus:
+    - {id: CPU0, model: Sandbox SC-3200 32-Core Processor, cores: 32, temp_sensor: cpu0_temp}
+    - {id: CPU1, model: Sandbox SC-3200 32-Core Processor, cores: 32, temp_sensor: cpu1_temp}
+  dimms:
+    - {slot: DIMM_A1, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_A2, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_A3, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_A4, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_B1, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_B2, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_B3, size_gb: 32, speed_mts: 4800}
+    - {slot: DIMM_B4, size_gb: 32, speed_mts: 4800}
+
+manager:
+  id: bmc
+  model: Sandbox BMC
+  firmware_version: 1.4.2-sandbox
+  state: Enabled
+  ip_address: 192.0.2.10
+  mac_address: "02:00:5e:10:00:01"
+
+chassis:
+  id: chassis1
+  model: Sandbox 1U Chassis
+  intrusion: Normal
+  fans:
+    - {id: FAN1, name: System Fan 1, sensor: fan1_tach}
+    - {id: FAN2, name: System Fan 2, sensor: fan2_tach}
+    - {id: FAN3, name: System Fan 3, sensor: fan3_tach}
+    - {id: FAN4, name: System Fan 4, sensor: fan4_tach}
+    - {id: FAN5, name: System Fan 5, sensor: fan5_tach}
+    - {id: FAN6, name: System Fan 6, sensor: fan6_tach}
+  psus:
+    - {id: PSU1, name: Power Supply 1, model: SBX-PS1200, capacity_w: 1200,
+       sensors: [psu1_vin, psu1_pin]}
+    - {id: PSU2, name: Power Supply 2, model: SBX-PS1200, capacity_w: 1200,
+       sensors: [psu2_vin, psu2_pin]}
+  sensors:
+    # --- temperatures
+    - id: inlet_temp
+      name: Inlet Temp
+      number: 0x01
+      kind: temperature
+      unit: C
+      base: 24.0
+      thresholds: {lower_c: 3.0, lower_nc: 8.0, upper_nc: 38.0, upper_c: 42.0, upper_nr: 45.0}
+      entity: SYSBOARD
+      source: {bus: 3, addr: 0x48, reg: 0x00}
+    - id: outlet_temp
+      name: Outlet Temp
+      number: 0x02
+      kind: temperature
+      unit: C
+      base: 36.0
+      thresholds: {upper_nc: 60.0, upper_c: 65.0, upper_nr: 70.0}
+      entity: SYSBOARD
+      source: {bus: 3, addr: 0x49, reg: 0x00}
+    - id: cpu0_temp
+      name: CPU0 Temp
+      number: 0x03
+      kind: temperature
+      unit: C
+      base: 52.0
+      thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}
+      entity: CPU0
+    - id: cpu1_temp
+      name: CPU1 Temp
+      number: 0x04
+      kind: temperature
+      unit: C
+      base: 50.0
+      thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}
+      entity: CPU1
+    # --- voltages (board voltage monitor on bus 1)
+    - id: p12v
+      name: P12V
+      number: 0x10
+      kind: voltage
+      unit: V
+      base: 12.05
+      thresholds: {lower_c: 10.8, lower_nc: 11.4, upper_nc: 12.6, upper_c: 13.2}
+      entity: SYSBOARD
+      source: {bus: 1, addr: 0x40, reg: 0x02}
+    - id: p5v
+      name: P5V
+      number: 0x11
+      kind: voltage
+      unit: V
+      base: 5.02
+      thresholds: {lower_c: 4.5, lower_nc: 4.75, upper_nc: 5.25, upper_c: 5.5}
+      entity: SYSBOARD
+      source: {bus: 1, addr: 0x40, reg: 0x03}
+    - id: p3v3
+      name: P3V3
+      number: 0x12
+      kind: voltage
+      unit: V
+      base: 3.31
+      thresholds: {lower_c: 2.97, lower_nc: 3.13, upper_nc: 3.47, upper_c: 3.63}
+      entity: SYSBOARD
+      source: {bus: 1, addr: 0x40, reg: 0x04}
+    # --- fans (fan controller on bus 5)
+    - {id: fan1_tach, name: FAN1, number: 0x30, kind: fan, unit: RPM, base: 8400,
+       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN1, source: {bus: 5, addr: 0x2c, reg: 0x10}}
+    - {id: fan2_tach, name: FAN2, number: 0x31, kind: fan, unit: RPM, base: 8520,
+       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN2, source: {bus: 5, addr: 0x2c, reg: 0x11}}
+    - {id: fan3_tach, name: FAN3, number: 0x32, kind: fan, unit: RPM, base: 8340,
+       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN3, source: {bus: 5, addr: 0x2c, reg: 0x12}}
+    - {id: fan4_tach, name: FAN4, number: 0x33, kind: fan, unit: RPM, base: 8460,
+       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN4, source: {bus: 5, addr: 0x2c, reg: 0x13}}
+    - {id: fan5_tach, name: FAN5, number: 0x34, kind: fan, unit: RPM, base: 8400,
+       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN5, source: {bus: 5, addr: 0x2c, reg: 0x14}}
+    - {id: fan6_tach, name: FAN6, number: 0x35, kind: fan, unit: RPM, base: 8580,
+       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN6, source: {bus: 5, addr: 0x2c, reg: 0x15}}
+    # --- power supplies (PMBus on bus 1)
+    - {id: psu1_vin, name: PSU1 Vin, number: 0x50, kind: voltage, unit: V, base: 230.0,
+       thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0},
+       entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x88}}
+    - {id: psu1_pin, name: PSU1 Pin, number: 0x51, kind: power, unit: W, base: 212.0,
+       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x97}}
+    - {id: psu2_vin, name: PSU2 Vin, number: 0x52, kind: voltage, unit: V, base: 231.0,
+       thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0},
+       entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x88}}
+    - {id: psu2_pin, name: PSU2 Pin, number: 0x53, kind: power, unit: W, base: 208.0,
+       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x97}}
+
+i2c:
+  buses:
+    - id: 0
+      name: host-smbus-0
+      owner: host
+      devices:
+        - {addr: 0x50, model: SBX-SPD5, role: spd_DIMM_A1}
+        - {addr: 0x51, model: SBX-SPD5, role: spd_DIMM_A2}
+        - {addr: 0x52, model: SBX-SPD5, role: spd_DIMM_A3}
+        - {addr: 0x53, model: SBX-SPD5, role: spd_DIMM_A4}
+        - {addr: 0x54, model: SBX-SPD5, role: spd_DIMM_B1}
+        - {addr: 0x55, model: SBX-SPD5, role: spd_DIMM_B2}
+        - {addr: 0x56, model: SBX-SPD5, role: spd_DIMM_B3}
+        - {addr: 0x57, model: SBX-SPD5, role: spd_DIMM_B4}
+    - id: 1
+      name: bmc-i2c-1-power
+      owner: bmc
+      devices:
+        - {addr: 0x40, model: SBX-VMON8, role: voltage_monitor}
+        - {addr: 0x58, model: SBX-PS1200-PMBUS, role: psu1}
+        - {addr: 0x59, model: SBX-PS1200-PMBUS, role: psu2}
+    - id: 3
+      name: bmc-i2c-3-sensors
+      owner: bmc
+      devices:
+        - {addr: 0x48, model: SBX-TMP-A, role: inlet_temp, registers: {0x00: 0x18, 0x01: 0x60}}
+        - {addr: 0x49, model: SBX-TMP-A, role: outlet_temp, registers: {0x00: 0x24, 0x01: 0x60}}
+        - {addr: 0x50, model: SBX-EE256, role: fru_board, registers: {0x00: 0x01, 0x01: 0x00}}
+    - id: 5
+      name: bmc-i2c-5-fans
+      owner: bmc
+      devices:
+        - {addr: 0x2c, model: SBX-FANCTL6, role: fan_controller, registers: {0x00: 0x5a}}
+
+pcie:
+  devices:
+    - {bdf: "0000:00:00.0", name: Sandbox SC-3200 Root Complex, kind: host_bridge,
+       vendor_id: 0xF1A0, device_id: 0x0001, class_code: 0x060000}
+
+    # On-board BMC video
+    - {bdf: "0000:00:1c.0", name: Sandbox PCIe Root Port (Gen1 x1), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0010, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 2.5, cap_width: 1, sta_speed_gts: 2.5, sta_width: 1}}
+    - {bdf: "0000:02:00.0", name: Sandbox BMC Display Controller, kind: endpoint, parent: "0000:00:1c.0",
+       vendor_id: 0xF1A0, device_id: 0x0201, class_code: 0x030000, driver: sbxvga,
+       link: {cap_speed_gts: 2.5, cap_width: 1, sta_speed_gts: 2.5, sta_width: 1}}
+
+    # SLOT3: storage controller (Gen4 x8)
+    - {bdf: "0000:17:00.0", name: Sandbox PCIe Root Port (Gen4 x8), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0011, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 16.0, cap_width: 8, sta_speed_gts: 16.0, sta_width: 8}}
+    - {bdf: "0000:18:00.0", name: Sandbox SR-8 RAID Controller, kind: endpoint, parent: "0000:17:00.0",
+       slot: SLOT3, vendor_id: 0xF1A0, device_id: 0x0401, class_code: 0x010400, driver: sbxraid,
+       link: {cap_speed_gts: 16.0, cap_width: 8, sta_speed_gts: 16.0, sta_width: 8}}
+
+    # SLOT2: dual-port 100G NIC (Gen4 x16), two functions
+    - {bdf: "0000:3a:00.0", name: Sandbox PCIe Root Port (Gen4 x16), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0012, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 16.0, cap_width: 16, sta_speed_gts: 16.0, sta_width: 16}}
+    - {bdf: "0000:3b:00.0", name: Sandbox NX-100 2-Port 100GbE Adapter, kind: endpoint, parent: "0000:3a:00.0",
+       slot: SLOT2, vendor_id: 0xF1A0, device_id: 0x0101, class_code: 0x020000, driver: sbxnic,
+       link: {cap_speed_gts: 16.0, cap_width: 16, sta_speed_gts: 16.0, sta_width: 16}}
+    - {bdf: "0000:3b:00.1", name: Sandbox NX-100 2-Port 100GbE Adapter, kind: endpoint, parent: "0000:3a:00.0",
+       slot: SLOT2, vendor_id: 0xF1A0, device_id: 0x0101, class_code: 0x020000, driver: sbxnic,
+       link: {cap_speed_gts: 16.0, cap_width: 16, sta_speed_gts: 16.0, sta_width: 16}}
+
+    # SLOT1: NVMe SSD (Gen4 x4)
+    - {bdf: "0000:5d:00.0", name: Sandbox PCIe Root Port (Gen4 x4), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0013, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 16.0, cap_width: 4, sta_speed_gts: 16.0, sta_width: 4}}
+    - {bdf: "0000:5e:00.0", name: Sandbox NV-4 NVMe SSD 3.84TB, kind: endpoint, parent: "0000:5d:00.0",
+       slot: SLOT1, vendor_id: 0xF1A0, device_id: 0x0301, class_code: 0x010802, driver: nvme,
+       link: {cap_speed_gts: 16.0, cap_width: 4, sta_speed_gts: 16.0, sta_width: 4}}
