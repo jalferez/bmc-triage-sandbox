@@ -32,11 +32,11 @@ def inject(store, ftype, target):
 
 
 def test_sdr_and_sensor(sh):
-    code, out = sh("bmc", "ipmitool sdr elist")
+    code, out = sh("bmc", "ipmitool sdr elist full")
     assert code == 0
     assert "Inlet Temp       | 01h | ok  |   7.1 | 24 degrees C" in out
-    assert len(out.strip().splitlines()) == 17
-    _, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P x sensor")
+    assert len(out.strip().splitlines()) == 22
+    _, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P sandbox sensor")
     assert "FAN1" in out and "RPM" in out
     _, out = sh("host", "ipmitool sdr type Fan")
     assert out.count("RPM") == 6

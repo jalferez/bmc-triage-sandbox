@@ -26,18 +26,31 @@ USERNAME = "admin"
 PASSWORD = "sandbox"
 
 TOOLS = {
-    "bmc": ["ipmitool", "i2cdetect", "i2cget", "journalctl", "reboot"],
-    "host": ["lspci", "dmesg", "ipmitool", "i2cdetect", "i2cget", "reboot", "poweroff", "shutdown"],
+    "bmc": ["ipmitool", "i2cdetect", "i2cget", "i2cset", "i2cdump", "journalctl", "reboot"],
+    "host": [
+        "lspci",
+        "dmesg",
+        "ipmitool",
+        "i2cdetect",
+        "i2cget",
+        "i2cset",
+        "i2cdump",
+        "reboot",
+        "poweroff",
+        "shutdown",
+    ],
 }
 
 MOTD = {
     "bmc": """
 Sandbox BMC shell. Tools available here:
-  ipmitool sensor | sdr elist | sel elist | sel info | chassis status | chassis power ...
-  ipmitool mc info | mc reset cold | fru | sol activate   (host serial console)
-  i2cdetect -l | i2cdetect -y BUS | i2cget -y [-f] BUS ADDR [REG]
+  ipmitool help                     every ipmitool command (sdr, sel, fru, chassis, lan, ...)
+  ipmitool sol activate             jump to the host's serial console
+  i2cdetect -l | i2cdetect -y BUS   list buses / scan a bus
+  i2cget | i2cset | i2cdump         read, write, dump chip registers (-f for UU chips)
   journalctl [-b] [-n N] [-u UNIT] [-p err]
-  reboot                                                  (reboots the BMC)
+  reboot                            reboots the BMC
+Full list: docs/COMMANDS.md in the repo.
 Type `exit` to log out.
 """,
     "host": """
@@ -45,7 +58,7 @@ node01 shell. Tools available here:
   lspci [-tv] [-nn] [-k] [-s BDF] [-vv]
   dmesg [-T] [--level=err,warn]
   ipmitool ...        (in-band, talks to the BMC)
-  i2cdetect -l | i2cdetect -y 0 | i2cget -y 0 ADDR [REG]
+  i2cdetect -l | i2cdetect -y 0 | i2cget/i2cdump -y 0 ADDR   (DIMM SPD on the SMBus)
   reboot | poweroff | shutdown [-r|-h] now
 Type `exit` to log out.
 """,
@@ -74,14 +87,28 @@ def _play(lines: list[Line], start: datetime, skip_past: bool) -> None:
         print(text, flush=True)
 
 
-def _login(hostname: str) -> bool:
+def _check_password(store: Store, kind: str, user: str, pw: str) -> bool:
+    if kind == "host":
+        return user == USERNAME and pw == PASSWORD
+    # the BMC console uses the BMC's own user table (ipmitool user ...)
+    with session(store) as s:
+        return any(
+            u.enabled
+            and u.name == user
+            and u.password == pw
+            and u.privilege in ("ADMINISTRATOR", "OPERATOR")
+            for u in s.node.manager.users
+        )
+
+
+def _login(store: Store, kind: str, hostname: str) -> bool:
     for _ in range(3):
         try:
             user = input(f"{hostname} login: ").strip()
             pw = getpass.getpass("Password: ")
         except EOFError:
             return False
-        if user == USERNAME and pw == PASSWORD:
+        if _check_password(store, kind, user, pw):
             return True
         print("\nLogin incorrect")
     return False
@@ -167,6 +194,6 @@ def _open(store: Store, kind: str, via_sol: bool) -> int:
         return 0
 
     hostname = BMC_HOSTNAME if kind == "bmc" else HOST_HOSTNAME
-    if not os.environ.get("TRIAGELAB_AUTOLOGIN") and not _login(hostname):
+    if not os.environ.get("TRIAGELAB_AUTOLOGIN") and not _login(store, kind, hostname):
         return 1
     return run_shell(store, kind)

@@ -16,8 +16,15 @@ Work in progress. What works right now:
 
 - a simulated node with a BMC, sensors, fans, PSUs, I2C buses, PCIe devices and logs
 - serial consoles for the BMC and the host, with boot output and a login prompt
-- BMC shell: `ipmitool`, `i2cdetect`, `i2cget`, `journalctl`, `reboot`
-- host shell: `lspci`, `dmesg`, `ipmitool` (in-band), `i2cdetect`, `reboot`, `poweroff`
+- BMC shell: `ipmitool`, `i2cdetect`, `i2cget`, `i2cset`, `i2cdump`, `journalctl`, `reboot`
+- host shell: `lspci`, `dmesg`, `ipmitool` (in-band), `i2cdetect`/`i2cdump` on the
+  DIMM SPD bus, `reboot`, `poweroff`
+- `ipmitool`: chassis/power, mc, sdr, sensor (with thresholds), sel, fru, spd,
+  lan, user, channel, session, sol, event, pef, dcmi, raw, i2c, exec, shell.
+  `-I lanplus -H ... -U ... -P ...` checks the BMC IP and user table
+- six BMC I2C buses plus the host SMBus, with chips you can actually read: temp
+  sensors, a voltage monitor, PMBus PSUs and CPU regulators, a fan controller,
+  an RTC, FRU EEPROMs (real IPMI FRU format) and DIMM SPD
 - simulation: sensors move over time, threshold events land in the SEL, the
   host goes through POST and boot, the BMC daemons log to their journal
 - four fault types: degraded PCIe link, dead I2C device, failed fan, DIMM that
@@ -27,6 +34,8 @@ Coming next:
 
 - Redfish style REST API (FastAPI)
 - guided scenarios with a brief, hints and grading
+
+Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md)
 
 ## Setup (Linux or WSL)
 
@@ -67,6 +76,9 @@ ipmitool sol activate    # jump to the host's console, Ctrl+C to come back
 i2cdetect -l
 i2cdetect -y 3
 i2cget -y -f 3 0x48 0x00
+i2cdump -y -f 6 0x50        # mainboard FRU EEPROM
+ipmitool fru print 0
+ipmitool power status
 journalctl -p err
 reboot
 ```
@@ -122,7 +134,7 @@ src/triagelab/cli/    the lab command
 src/triagelab/console/ serial consoles, boot output, login, shells
 src/triagelab/tools/  mock ipmitool, i2c tools, lspci, dmesg, journalctl
 src/triagelab/data/   baseline node definition (yaml)
-docs/                 POST codes and other reference
+docs/                 command reference, POST codes
 tests/
 ```
 

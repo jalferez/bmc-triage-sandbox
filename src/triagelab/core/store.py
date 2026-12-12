@@ -153,6 +153,10 @@ class Tx:
         cur = self._c.execute("DELETE FROM log_entries WHERE log = ?", (log.value,))
         return cur.rowcount
 
+    def delete_log_entry(self, entry_id: int) -> bool:
+        cur = self._c.execute("DELETE FROM log_entries WHERE id = ?", (entry_id,))
+        return cur.rowcount > 0
+
     def count_log(self, log: LogName) -> int:
         return self._c.execute(
             "SELECT COUNT(*) FROM log_entries WHERE log = ?", (log.value,)

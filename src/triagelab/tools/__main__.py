@@ -6,23 +6,27 @@ import sys
 
 from triagelab.core.actions import ActionError
 from triagelab.core.store import Store, StoreNotInitialized
-from triagelab.tools import hosttools, i2c, ipmitool
+from triagelab.tools import hosttools, i2c, ipmi
 from triagelab.tools.common import DISCONNECT, Disconnected, Env, Usage
 
 TOOLS = {
     "bmc": {
-        "ipmitool": ipmitool.main,
+        "ipmitool": ipmi.main,
         "i2cdetect": i2c.i2cdetect,
         "i2cget": i2c.i2cget,
+        "i2cset": i2c.i2cset,
+        "i2cdump": i2c.i2cdump,
         "journalctl": hosttools.journalctl,
         "reboot": hosttools.bmc_reboot,
     },
     "host": {
         "lspci": hosttools.lspci,
         "dmesg": hosttools.dmesg,
-        "ipmitool": ipmitool.main,
+        "ipmitool": ipmi.main,
         "i2cdetect": i2c.i2cdetect,
         "i2cget": i2c.i2cget,
+        "i2cset": i2c.i2cset,
+        "i2cdump": i2c.i2cdump,
         "reboot": lambda env, args: hosttools.host_power(env, args, reboot=True),
         "poweroff": lambda env, args: hosttools.host_power(env, args, reboot=False),
         "shutdown": hosttools.shutdown,

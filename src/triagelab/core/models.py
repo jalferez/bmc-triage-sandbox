@@ -106,11 +106,56 @@ class System(_Model):
     power_on_at: datetime | None = None  # when POST started
     host_boot_at: datetime | None = None  # dmesg t=0
     os_name: str = "Sandbox Linux 6.8.0-sbx"
+    restore_policy: str = "previous"  # always-on | always-off | previous
+    last_restart_cause: str = "power-up via power push button"
+    boot_override: str = "none"  # none | pxe | disk | safe | diag | cdrom | bios
+    boot_override_persistent: bool = False
+    current_boot_device: str = "disk"  # what the current/last boot used
+    poh_base_h: int = 10950  # power-on hours before this sandbox started
+    identify_until: datetime | None = None
+    identify_forced: bool = False
+    power_limit_w: int = 0
+    power_limit_active: bool = False
     cpus: list[Cpu]
     dimms: list[Dimm]
 
 
 # manager
+
+
+class IpmiUser(_Model):
+    id: int
+    name: str = ""
+    password: str = ""
+    enabled: bool = False
+    privilege: str = "NO ACCESS"  # CALLBACK | USER | OPERATOR | ADMINISTRATOR | NO ACCESS
+    link_auth: bool = False
+    ipmi_msg: bool = False
+
+
+def _default_users() -> list[IpmiUser]:
+    users = [
+        IpmiUser(id=1),
+        IpmiUser(
+            id=2,
+            name="admin",
+            password="sandbox",
+            enabled=True,
+            privilege="ADMINISTRATOR",
+            link_auth=True,
+            ipmi_msg=True,
+        ),
+        IpmiUser(
+            id=3,
+            name="operator",
+            password="operator1",
+            enabled=False,
+            privilege="OPERATOR",
+            link_auth=True,
+            ipmi_msg=True,
+        ),
+    ]
+    return users + [IpmiUser(id=i) for i in range(4, 11)]
 
 
 class Manager(_Model):
@@ -121,6 +166,19 @@ class Manager(_Model):
     booted_at: datetime | None = None
     ip_address: str = "192.0.2.10"
     mac_address: str = "02:00:5e:10:00:01"
+    ip_source: str = "static"  # static | dhcp
+    netmask: str = "255.255.255.0"
+    gateway: str = "192.0.2.1"
+    gateway_mac: str = "02:00:5e:10:00:fe"
+    vlan_id: int | None = None
+    lan_access: bool = True
+    guid: str = "5b0a1c2e-7f3d-4e21-9a6b-0c1d2e3f4a5b"
+    sel_time_offset_s: float = 0.0
+    sol_enabled: bool = True
+    sol_baud: str = "115.2"
+    pef_enabled: bool = True
+    asset_tag: str = "SBX-ASSET-0001"
+    users: list[IpmiUser] = Field(default_factory=_default_users)
 
 
 # chassis
@@ -247,6 +305,42 @@ class Pcie(_Model):
     devices: list[PcieDevice]
 
 
+# fru
+
+
+class FruChassis(_Model):
+    type: int = 0x17  # rack mount chassis
+    part: str = ""
+    serial: str = ""
+
+
+class FruBoard(_Model):
+    mfg_date: datetime
+    mfg: str = ""
+    product: str = ""
+    serial: str = ""
+    part: str = ""
+
+
+class FruProduct(_Model):
+    mfg: str = ""
+    name: str = ""
+    part: str = ""
+    version: str = ""
+    serial: str = ""
+    asset_tag: str = ""
+
+
+class Fru(_Model):
+    id: int
+    name: str
+    bus: int  # EEPROM location
+    addr: int
+    chassis: FruChassis | None = None
+    board: FruBoard | None = None
+    product: FruProduct | None = None
+
+
 # faults
 
 
@@ -285,6 +379,7 @@ class NodeState(_Model):
     chassis: Chassis
     i2c: I2c
     pcie: Pcie
+    frus: list[Fru] = Field(default_factory=list)
     faults: list[Fault] = Field(default_factory=list)
     sim: SimState = Field(default_factory=SimState)
     sim_last_tick: datetime | None = None
@@ -296,6 +391,7 @@ class NodeState(_Model):
         "chassis",
         "i2c",
         "pcie",
+        "frus",
         "faults",
         "sim",
     )

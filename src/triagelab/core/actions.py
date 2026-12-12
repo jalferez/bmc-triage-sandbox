@@ -58,6 +58,9 @@ def _require_bmc(node: NodeState, now: datetime) -> None:
 
 def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
     s = node.system
+    s.current_boot_device = s.boot_override if s.boot_override != "none" else "disk"
+    if not s.boot_override_persistent:
+        s.boot_override = "none"
     s.power_state = PowerState.ON
     s.power_on_at = now
     s.host_boot_at = None
@@ -176,7 +179,7 @@ def hw_targets(node: NodeState) -> dict[str, bool]:
         out[p.id] = p.hotswap
     for bus in node.i2c.buses:
         for dev in bus.devices:
-            if dev.fru and dev.fru != "SYSBOARD":
+            if dev.fru and dev.fru != "SYSBOARD" and dev.fru not in out:
                 out[dev.fru] = False
     return out
 

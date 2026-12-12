@@ -41,6 +41,16 @@ STANDBY_PSU_W = 24.0
 
 _STAGE_ORDER = [s for _, s, _ in BOOT_STAGES]
 
+# how much of a dead fan's heating each temperature sensor sees
+_HEAT_SHARE = {
+    "cpu0_temp": 1.0,
+    "cpu1_temp": 0.85,
+    "cpu0_vr_temp": 0.45,
+    "cpu1_vr_temp": 0.4,
+    "riser1_temp": 0.35,
+    "outlet_temp": 0.3,
+}
+
 
 def stage_at_least(current: BootProgress, stage: BootProgress) -> bool:
     if current not in _STAGE_ORDER:
@@ -185,12 +195,8 @@ def derive(node: NodeState, now: datetime) -> View:
             readings[sensor.id] = Reading(None, "fail")
             continue
         val = sensor.base
-        if sensor.entity == "CPU0":
-            val += heat
-        elif sensor.entity == "CPU1":
-            val += heat * 0.85
-        elif sensor.id == "outlet_temp":
-            val += heat * 0.3
+        if sensor.kind is SensorKind.TEMPERATURE:
+            val += heat * _HEAT_SHARE.get(sensor.id, 0.0)
         if sensor.kind is SensorKind.POWER and not host_on:
             val = STANDBY_PSU_W / 2
         readings[sensor.id] = Reading(val, "")

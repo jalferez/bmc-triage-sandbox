@@ -171,6 +171,19 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], bool]:
             gen = {2.5: 1, 5.0: 2, 8.0: 3, 16.0: 4, 32.0: 5}.get(d.link.sta_speed_gts, "?")
             out.append((t, f"  {d.slot:<6} {name:<38} Gen{gen} x{d.link.sta_width}"))
     out.append((16.5, ""))
+    dev = s.current_boot_device
+    if dev == "pxe":
+        out += [
+            (16.6, "Booting from network (PXE) on NX-100 port 0 ..."),
+            (16.7, "  DHCP ...... no offer received"),
+            (16.8, "  PXE boot failed, falling back to the next boot device"),
+        ]
+    elif dev in ("cdrom", "floppy"):
+        out.append((16.7, f"Booting from {dev.upper()} ... no bootable media, trying next device"))
+    elif dev == "bios":
+        out.append((16.7, "Boot override: BIOS Setup requested (no keyboard), continuing boot"))
+    elif dev in ("safe", "diag"):
+        out.append((16.7, f"Boot override: {dev} mode requested, not supported on this board"))
     out.append((17.0, "Booting from NVMe0 ..."))
     out.append((OS_BOOT_OFFSET_S - 0.2, ""))
 

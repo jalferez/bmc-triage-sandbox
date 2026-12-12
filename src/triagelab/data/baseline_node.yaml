@@ -87,7 +87,34 @@ chassis:
       base: 50.0
       thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}
       entity: CPU1
-    # --- voltages (board voltage monitor on bus 1)
+    - id: riser1_temp
+      name: Riser1 Temp
+      number: 0x05
+      kind: temperature
+      unit: C
+      base: 41.0
+      thresholds: {upper_nc: 70.0, upper_c: 80.0, upper_nr: 85.0}
+      entity: RISER1
+      source: {bus: 2, addr: 0x4a, reg: 0x00}
+    - id: cpu0_vr_temp
+      name: CPU0 VR Temp
+      number: 0x06
+      kind: temperature
+      unit: C
+      base: 48.0
+      thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}
+      entity: CPU0
+      source: {bus: 4, addr: 0x60, reg: 0x8d}
+    - id: cpu1_vr_temp
+      name: CPU1 VR Temp
+      number: 0x07
+      kind: temperature
+      unit: C
+      base: 46.0
+      thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}
+      entity: CPU1
+      source: {bus: 4, addr: 0x61, reg: 0x8d}
+    # --- voltages (board voltage monitor on bus 1, CPU regulators on bus 4)
     - id: p12v
       name: P12V
       number: 0x10
@@ -115,6 +142,24 @@ chassis:
       thresholds: {lower_c: 2.97, lower_nc: 3.13, upper_nc: 3.47, upper_c: 3.63}
       entity: SYSBOARD
       source: {bus: 1, addr: 0x40, reg: 0x04}
+    - id: cpu0_vcore
+      name: CPU0 Vcore
+      number: 0x13
+      kind: voltage
+      unit: V
+      base: 0.85
+      thresholds: {lower_c: 0.70, lower_nc: 0.75, upper_nc: 0.95, upper_c: 1.00}
+      entity: CPU0
+      source: {bus: 4, addr: 0x60, reg: 0x8b}
+    - id: cpu1_vcore
+      name: CPU1 Vcore
+      number: 0x14
+      kind: voltage
+      unit: V
+      base: 0.85
+      thresholds: {lower_c: 0.70, lower_nc: 0.75, upper_nc: 0.95, upper_c: 1.00}
+      entity: CPU1
+      source: {bus: 4, addr: 0x61, reg: 0x8b}
     # --- fans (fan controller on bus 5)
     - {id: fan1_tach, name: FAN1, number: 0x30, kind: fan, unit: RPM, base: 8400,
        thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN1, source: {bus: 5, addr: 0x2c, reg: 0x10}}
@@ -160,9 +205,17 @@ i2c:
       name: bmc-i2c-1-power
       owner: bmc
       devices:
-        - {addr: 0x40, model: SBX-VMON8, role: voltage_monitor}
-        - {addr: 0x58, model: SBX-PS1200-PMBUS, role: psu1}
-        - {addr: 0x59, model: SBX-PS1200-PMBUS, role: psu2}
+        - {addr: 0x40, model: SBX-VMON8, role: voltage_monitor, fru: SYSBOARD}
+        - {addr: 0x50, model: SBX-EE256, role: fru_psu1, fru: PSU1}
+        - {addr: 0x51, model: SBX-EE256, role: fru_psu2, fru: PSU2}
+        - {addr: 0x58, model: SBX-PS1200-PMBUS, role: psu1, fru: PSU1}
+        - {addr: 0x59, model: SBX-PS1200-PMBUS, role: psu2, fru: PSU2}
+    - id: 2
+      name: bmc-i2c-2-riser
+      owner: bmc
+      devices:
+        - {addr: 0x4a, model: SBX-TMP-A, role: riser1_temp, fru: RISER1, registers: {0x01: 0x60}}
+        - {addr: 0x51, model: SBX-EE256, role: fru_riser1, fru: RISER1}
     - id: 3
       name: bmc-i2c-3-sensors
       owner: bmc
@@ -170,11 +223,24 @@ i2c:
         - {addr: 0x48, model: SBX-TMP-A, role: inlet_temp, fru: FRONT_IO_BOARD, registers: {0x00: 0x18, 0x01: 0x60}}
         - {addr: 0x49, model: SBX-TMP-A, role: outlet_temp, fru: SYSBOARD, registers: {0x00: 0x24, 0x01: 0x60}}
         - {addr: 0x50, model: SBX-EE256, role: fru_board, fru: FRONT_IO_BOARD, registers: {0x00: 0x01, 0x01: 0x00}}
+    - id: 4
+      name: bmc-i2c-4-cpu-vr
+      owner: bmc
+      speed_khz: 400
+      devices:
+        - {addr: 0x60, model: SBX-VR12-PMBUS, role: cpu0_vr, fru: SYSBOARD}
+        - {addr: 0x61, model: SBX-VR12-PMBUS, role: cpu1_vr, fru: SYSBOARD}
     - id: 5
       name: bmc-i2c-5-fans
       owner: bmc
       devices:
-        - {addr: 0x2c, model: SBX-FANCTL6, role: fan_controller, registers: {0x00: 0x5a}}
+        - {addr: 0x2c, model: SBX-FANCTL6, role: fan_controller, fru: SYSBOARD, registers: {0x00: 0x5a}}
+    - id: 6
+      name: bmc-i2c-6-mainboard
+      owner: bmc
+      devices:
+        - {addr: 0x50, model: SBX-EE256, role: fru_mainboard, fru: SYSBOARD}
+        - {addr: 0x68, model: SBX-RTC, role: rtc, fru: SYSBOARD}
 
 pcie:
   devices:
@@ -215,3 +281,44 @@ pcie:
     - {bdf: "0000:5e:00.0", name: Sandbox NV-4 NVMe SSD 3.84TB, kind: endpoint, parent: "0000:5d:00.0",
        slot: SLOT1, vendor_id: 0xF1A0, device_id: 0x0301, class_code: 0x010802, driver: nvme,
        link: {cap_speed_gts: 16.0, cap_width: 4, sta_speed_gts: 16.0, sta_width: 4}}
+
+# FRU inventory. Each record is stored in an EEPROM; ipmitool fru and i2cdump
+# both read the same bytes (IPMI FRU format).
+frus:
+  - id: 0
+    name: Builtin FRU Device
+    bus: 6
+    addr: 0x50
+    chassis: {type: 0x17, part: SBX-CH1U-01, serial: SBXC0000001}
+    board: {mfg_date: "2025-03-03T09:00:00Z", mfg: Sandbox Systems, product: SCN-1 Mainboard,
+            serial: SBXB0000001, part: SBX-MB-0001}
+    product: {mfg: Sandbox Systems, name: Sandbox Compute Node SCN-1, part: SCN-1-BASE,
+              version: A01, serial: SBX0000001, asset_tag: SBX-ASSET-0001}
+  - id: 1
+    name: Front IO Board
+    bus: 3
+    addr: 0x50
+    board: {mfg_date: "2025-02-11T14:30:00Z", mfg: Sandbox Systems, product: Front IO Board,
+            serial: SBXF0000001, part: SBX-FIO-0002}
+  - id: 2
+    name: PSU1
+    bus: 1
+    addr: 0x50
+    board: {mfg_date: "2024-11-20T08:15:00Z", mfg: Sandbox Power, product: SBX-PS1200,
+            serial: SBXP0000001, part: SBX-PS1200-AC}
+    product: {mfg: Sandbox Power, name: 1200W AC Power Supply, part: SBX-PS1200-AC,
+              version: "03", serial: SBXP0000001}
+  - id: 3
+    name: PSU2
+    bus: 1
+    addr: 0x51
+    board: {mfg_date: "2024-11-20T08:16:00Z", mfg: Sandbox Power, product: SBX-PS1200,
+            serial: SBXP0000002, part: SBX-PS1200-AC}
+    product: {mfg: Sandbox Power, name: 1200W AC Power Supply, part: SBX-PS1200-AC,
+              version: "03", serial: SBXP0000002}
+  - id: 4
+    name: Riser1
+    bus: 2
+    addr: 0x51
+    board: {mfg_date: "2025-01-07T10:00:00Z", mfg: Sandbox Systems, product: PCIe x16 Riser,
+            serial: SBXR0000001, part: SBX-RSR-016}

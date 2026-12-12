@@ -124,6 +124,8 @@ def status() -> None:
     t.add_row("Host power", s.power_state.value)
     t.add_row("Boot progress", f"{v.boot_progress.value}  (POST code {v.post_code:#04x})")
     t.add_row("BMC", f"{m.state.value}  fw {m.firmware_version}  @ {m.ip_address}")
+    if s.identify_forced or (s.identify_until and s.identify_until > ses.now):
+        t.add_row("Identify LED", "blinking")
     t.add_row("Scenario", scenario)
     t.add_row(
         "Logs",
@@ -165,9 +167,13 @@ _POWER = {
 
 @app.command()
 def power(
-    action: Annotated[str, typer.Argument(help=f"One of: {', '.join(_POWER)}")],
+    action: Annotated[str, typer.Argument(help=f"status or one of: {', '.join(_POWER)}")],
 ) -> None:
     """Control host power (like pressing the buttons on the front of the server)."""
+    if action == "status":
+        with _session(audit=False) as ses:
+            console.print(f"Host power is {ses.node.system.power_state.value}")
+        return
     if action not in _POWER:
         err.print(f"[red]Unknown power action[/red] {action!r}. Use one of: {', '.join(_POWER)}")
         raise typer.Exit(code=2)

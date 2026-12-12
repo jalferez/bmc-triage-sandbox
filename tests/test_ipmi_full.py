@@ -1,0 +1,291 @@
+import pytest
+
+from triagelab.core import faults, fru, i2cmap
+from triagelab.core.baseline import load_baseline
+from triagelab.core.models import PowerState
+from triagelab.core.runtime import session
+from triagelab.tools.__main__ import run
+from triagelab.tools.common import DISCONNECT
+
+
+@pytest.fixture
+def sh(node_store, capsys, monkeypatch):
+    monkeypatch.setenv("TRIAGELAB_FAST", "1")
+
+    def _run(ctx, line):
+        import shlex
+
+        parts = shlex.split(line)
+        code = run(ctx, parts[0], parts[1:], store=node_store)
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    return _run
+
+
+def inject(store, ftype, target):
+    with session(store) as s:
+        faults.inject(s.node, ftype, target, s.now)
+
+
+# encodings
+
+
+def test_fru_roundtrip_all_records():
+    node = load_baseline()
+    for f in node.frus:
+        img = fru.encode(f)
+        assert len(img) == 256
+        d = fru.decode(img)
+        if f.board:
+            assert d.board["serial"] == f.board.serial
+        if f.product:
+            assert d.product["name"] == f.product.name
+
+
+def test_fru_checksum_detected():
+    img = bytearray(fru.encode(load_baseline().frus[0]))
+    img[0x0C] ^= 0xFF
+    with pytest.raises(fru.FruError):
+        fru.decode(bytes(img))
+
+
+def test_linear11_roundtrip():
+    for v in (0.85, 12.05, 230.0, 422.0, 38.5, -5.0):
+        assert abs(i2cmap.from_linear11(i2cmap.linear11(v)) - v) < max(0.01, abs(v) * 0.002)
+
+
+# i2c tools
+
+
+def test_i2c_buses_and_dump(sh):
+    _, out = sh("bmc", "i2cdetect -l")
+    assert [line.split("\t")[0] for line in out.strip().splitlines()] == [
+        "i2c-1",
+        "i2c-2",
+        "i2c-3",
+        "i2c-4",
+        "i2c-5",
+        "i2c-6",
+    ]
+    _, out = sh("bmc", "i2cdump -y -f 6 0x50")
+    assert "Sandbox Compute Node SCN-1" in _ascii(out)
+    assert "SBXB0000001" in _ascii(out)
+    _, out = sh("bmc", "i2cdump -y 6 0x50")
+    assert "busy" in out
+    _, out = sh("host", "i2cdump -y 0 0x55")
+    assert "SBX-32G4800R" in _ascii(out)
+
+
+def _ascii(dump: str) -> str:
+    # the right-hand text column of an i2cdump, joined into one string
+    return "".join(line[-16:] for line in dump.splitlines() if line[:3].endswith(":"))
+
+
+def test_i2cdump_dead_device_shows_xx(sh, node_store):
+    inject(node_store, "i2c_device_dead", "3:0x48")
+    _, out = sh("bmc", "i2cdump -y -f 3 0x48 -r 0x00-0x0f")
+    assert "00: XX XX XX XX" in out
+
+
+def test_pmbus_word_reads(sh):
+    _, out = sh("bmc", "i2cget -y -f 1 0x58 0x88 w")
+    assert abs(i2cmap.from_linear11(int(out.strip(), 16)) - 230) < 2
+    _, out = sh("bmc", "i2cget -y -f 4 0x60 0x20")
+    assert out.strip() == "0x17"
+
+
+def test_i2cset(sh):
+    code, out = sh("bmc", "i2cset -y -f 5 0x2c 0x40 0x5a")
+    assert code == 0
+    _, out = sh("bmc", "i2cget -y -f 5 0x2c 0x40")
+    assert out.strip() == "0x5a"
+    code, out = sh("bmc", "i2cset -y -f 6 0x50 0x10 0x00")
+    assert code == 1 and "Write failed" in out
+    _, out = sh("bmc", "i2cset -y -f -r 3 0x48 0x00 0x63")
+    assert "mismatch" in out  # live sensor register, write doesn't stick
+
+
+# ipmitool
+
+
+def test_help_and_vendor(sh):
+    _, out = sh("bmc", "ipmitool help")
+    for cmd in ("raw", "i2c", "spd", "lan", "chassis", "sdr", "sel", "fru", "dcmi", "user"):
+        assert f"\t{cmd} " in out
+    code, out = sh("bmc", "ipmitool delloem lcd")
+    assert code == 1 and "vendor specific" in out
+
+
+def test_sdr_variants(sh, node_store, clk):
+    _, out = sh("bmc", "ipmitool sdr elist compact")
+    assert "PSU Redundancy   | C5h | ok  |  10.1 | Fully Redundant" in out
+    _, out = sh("bmc", "ipmitool sdr type Voltage")
+    assert "CPU0 Vcore" in out and "FAN1" not in out
+    _, out = sh("bmc", "ipmitool sdr entity 29")
+    assert out.count("RPM") == 6
+    inject(node_store, "fan_failure", "FAN3")
+    clk.advance(20)
+    _, out = sh("bmc", "ipmitool sdr elist compact")
+    assert "Redundancy Lost" in out
+
+
+def test_sensor_thresh_changes_events(sh, clk):
+    _, out = sh("bmc", 'ipmitool sensor thresh "Inlet Temp" unc 20')
+    assert "Upper Non-Critical threshold to 20.000" in out
+    clk.advance(10)
+    _, out = sh("bmc", "ipmitool sel elist")
+    assert "Inlet Temp | Upper Non-critical going high" in out
+    _, out = sh("bmc", 'ipmitool sensor get "Inlet Temp"')
+    assert "Upper Non-Critical    : 20.000" in out and "Status                : nc" in out
+
+
+def test_sel_get_delete_time(sh):
+    sh("bmc", "ipmitool event 3")
+    _, out = sh("bmc", "ipmitool sel elist last 1")
+    assert "Memory #0x53 | Correctable ECC" in out
+    rid = int(out.split("|")[0], 16)
+    _, out = sh("bmc", f"ipmitool sel get {rid}")
+    assert "Sensor Type           : Memory" in out
+    sh("bmc", f"ipmitool sel delete {rid}")
+    _, out = sh("bmc", "ipmitool sel elist")
+    assert "Correctable ECC" not in out
+    sh("bmc", 'ipmitool sel time set "01/01/2030 00:00:00"')
+    _, out = sh("bmc", "ipmitool sel time get")
+    assert out.startswith("01/01/2030 00:00")
+
+
+def test_chassis_extras(sh, node_store, clk):
+    _, out = sh("bmc", "ipmitool chassis policy always-on")
+    assert "always-on" in out
+    _, out = sh("bmc", "ipmitool chassis status")
+    assert "Power Restore Policy : always-on" in out
+    sh("bmc", "ipmitool chassis bootdev pxe")
+    _, out = sh("bmc", "ipmitool chassis bootparam get 5")
+    assert "Force PXE" in out
+    sh("bmc", "ipmitool power cycle")
+    _, out = sh("bmc", "ipmitool chassis bootparam get 5")
+    assert "No override" in out  # used up by the boot
+    from triagelab.console.transcripts import host_boot_lines
+
+    with session(node_store) as s:
+        text = "\n".join(t for _, t in host_boot_lines(s.node)[0])
+    assert "PXE boot failed" in text
+    _, out = sh("bmc", "ipmitool chassis restart_cause")
+    assert "chassis power control command" in out
+
+
+def test_power_alias_from_host(sh, node_store):
+    code, out = sh("host", "ipmitool power off")
+    assert code == DISCONNECT
+    with session(node_store) as s:
+        assert s.node.system.power_state is PowerState.OFF
+    _, out = sh("bmc", "ipmitool power status")
+    assert "off" in out
+
+
+def test_fru_print_edit_and_dead_eeprom(sh, node_store):
+    _, out = sh("bmc", "ipmitool fru print")
+    assert out.count("FRU Device Description") == 5
+    sh("bmc", "ipmitool fru edit 0 field p 5 RACK-42-U07")
+    _, out = sh("bmc", "ipmitool fru print 0")
+    assert "Product Asset Tag     : RACK-42-U07" in out
+    _, out = sh("bmc", "ipmitool dcmi asset_tag")
+    assert "RACK-42-U07" in out
+    inject(node_store, "i2c_device_dead", "3:0x50")
+    _, out = sh("bmc", "ipmitool fru print 1")
+    assert "Device not present" in out
+
+
+def test_users_and_lan_login(sh):
+    _, out = sh("bmc", "ipmitool user list 1")
+    assert "admin            true    true       true       ADMINISTRATOR" in out
+    code, _ = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U operator -P operator1 power status")
+    assert code == 1  # operator is disabled by default
+    sh("bmc", "ipmitool user enable 3")
+    code, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U operator -P operator1 power status")
+    assert code == 0 and "Chassis Power is on" in out
+    _, out = sh("bmc", "ipmitool user test 2 16 sandbox")
+    assert "Success" in out
+
+
+def test_lan_set(sh):
+    sh("bmc", "ipmitool lan set 1 ipaddr 192.0.2.77")
+    _, out = sh("bmc", "ipmitool lan print 1")
+    assert "IP Address              : 192.0.2.77" in out
+    code, out = sh("bmc", "ipmitool lan set 1 ipaddr 999.1.1.1")
+    assert code == 1 and "Invalid IP" in out
+    sh("bmc", "ipmitool lan set 1 ipsrc dhcp")
+    _, out = sh("bmc", "ipmitool lan print")
+    assert "DHCP Address" in out and "IP Address              : 0.0.0.0" in out
+    code, _ = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P sandbox mc info")
+    assert code == 1  # nothing answers on the old address any more
+
+
+def test_raw_i2c_spd(sh):
+    _, out = sh("bmc", "ipmitool raw 0x06 0x01")
+    assert out.strip().startswith("20 01 01 04")
+    _, out = sh("bmc", "ipmitool raw 0x04 0x2d 0x01")
+    assert out.strip().startswith("18 c0")
+    code, out = sh("bmc", "ipmitool raw 0x2e 0x01")
+    assert code == 1 and "rsp=0xc1" in out
+    _, out = sh("bmc", "ipmitool i2c bus=3 0x90 1 0x00")
+    assert out.strip().endswith("18")
+    _, out = sh("bmc", "ipmitool i2c bus=3 0x48 1 0x00")
+    assert "NAK" in out  # 7-bit address given where 8-bit is expected
+    _, out = sh("bmc", "ipmitool spd 0 0xa0")
+    assert "DDR5" in out and "SBX-32G4800R" in out
+
+
+def test_dcmi_and_misc(sh):
+    _, out = sh("bmc", "ipmitool dcmi power reading")
+    assert "Instantaneous power reading" in out
+    sh("bmc", "ipmitool dcmi power set_limit limit 350")
+    sh("bmc", "ipmitool dcmi power activate")
+    _, out = sh("bmc", "ipmitool dcmi power get_limit")
+    assert "Power Limit Active" in out and "350 Watts" in out
+    for line in (
+        "mc guid",
+        "mc selftest",
+        "mc watchdog get",
+        "mc getenables",
+        "channel info 1",
+        "channel getaccess 1 2",
+        "session info active",
+        "sol info",
+        "pef status",
+        "pef info",
+        "dcmi discover",
+        "dcmi sensors",
+        "dcmi get_temp_reading",
+        "chassis poh",
+        "chassis selftest",
+        "lan stats get 1",
+        "user summary",
+        "sdr info",
+        "sdr type list",
+    ):
+        code, out = sh("bmc", f"ipmitool {line}")
+        assert code == 0 and out.strip(), line
+
+
+def test_sol_disabled(sh):
+    sh("bmc", "ipmitool sol set enabled false")
+    code, out = sh("bmc", "ipmitool sol activate")
+    assert code == 1 and "SOL payload disabled" in out
+
+
+def test_exec(sh, tmp_path):
+    f = tmp_path / "cmds.txt"
+    f.write_text("# comment\npower status\nmc guid\nquit\nsel clear\n")
+    _, out = sh("bmc", f"ipmitool exec {f}")
+    assert "Chassis Power is on" in out and "System GUID" in out and "Clearing" not in out
+
+
+def test_bmc_console_login_uses_user_table(node_store, sh, monkeypatch):
+    from triagelab.console import console as con
+
+    assert con._check_password(node_store, "bmc", "admin", "sandbox")
+    sh("bmc", "ipmitool user set password 2 n3wpass")
+    assert not con._check_password(node_store, "bmc", "admin", "sandbox")
+    assert con._check_password(node_store, "bmc", "admin", "n3wpass")
