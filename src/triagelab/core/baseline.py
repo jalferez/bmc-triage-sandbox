@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from triagelab.core import bootlog, clock
+from triagelab.core.derive import OS_BOOT_OFFSET_S, derive
 from triagelab.core.models import NodeState
 from triagelab.core.store import SCHEMA_VERSION, Store
 
@@ -31,8 +32,12 @@ def initialize(store: Store, baseline: NodeState | None = None) -> NodeState:
     boot_at = now - timedelta(minutes=50)
 
     node.manager.booted_at = bmc_at
-    node.system.host_boot_at = boot_at + timedelta(seconds=20)  # after POST
+    node.system.power_on_at = boot_at
+    node.system.host_boot_at = boot_at + timedelta(seconds=OS_BOOT_OFFSET_S)
     node.sim_last_tick = now
+    # start with every sensor's current status so the first tick doesn't log anything
+    view = derive(node, now)
+    node.sim.sensor_status = {sid: r.status for sid, r in view.readings.items()}
 
     with store.transaction() as tx:
         tx.wipe()

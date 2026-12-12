@@ -60,6 +60,7 @@ chassis:
       thresholds: {lower_c: 3.0, lower_nc: 8.0, upper_nc: 38.0, upper_c: 42.0, upper_nr: 45.0}
       entity: SYSBOARD
       source: {bus: 3, addr: 0x48, reg: 0x00}
+      standby: true
     - id: outlet_temp
       name: Outlet Temp
       number: 0x02
@@ -69,6 +70,7 @@ chassis:
       thresholds: {upper_nc: 60.0, upper_c: 65.0, upper_nr: 70.0}
       entity: SYSBOARD
       source: {bus: 3, addr: 0x49, reg: 0x00}
+      standby: true
     - id: cpu0_temp
       name: CPU0 Temp
       number: 0x03
@@ -129,14 +131,16 @@ chassis:
     # --- power supplies (PMBus on bus 1)
     - {id: psu1_vin, name: PSU1 Vin, number: 0x50, kind: voltage, unit: V, base: 230.0,
        thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0},
-       entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x88}}
+       entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x88}, standby: true}
     - {id: psu1_pin, name: PSU1 Pin, number: 0x51, kind: power, unit: W, base: 212.0,
-       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x97}}
+       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x97},
+       standby: true}
     - {id: psu2_vin, name: PSU2 Vin, number: 0x52, kind: voltage, unit: V, base: 231.0,
        thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0},
-       entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x88}}
+       entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x88}, standby: true}
     - {id: psu2_pin, name: PSU2 Pin, number: 0x53, kind: power, unit: W, base: 208.0,
-       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x97}}
+       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x97},
+       standby: true}
 
 i2c:
   buses:
@@ -163,9 +167,9 @@ i2c:
       name: bmc-i2c-3-sensors
       owner: bmc
       devices:
-        - {addr: 0x48, model: SBX-TMP-A, role: inlet_temp, registers: {0x00: 0x18, 0x01: 0x60}}
-        - {addr: 0x49, model: SBX-TMP-A, role: outlet_temp, registers: {0x00: 0x24, 0x01: 0x60}}
-        - {addr: 0x50, model: SBX-EE256, role: fru_board, registers: {0x00: 0x01, 0x01: 0x00}}
+        - {addr: 0x48, model: SBX-TMP-A, role: inlet_temp, fru: FRONT_IO_BOARD, registers: {0x00: 0x18, 0x01: 0x60}}
+        - {addr: 0x49, model: SBX-TMP-A, role: outlet_temp, fru: SYSBOARD, registers: {0x00: 0x24, 0x01: 0x60}}
+        - {addr: 0x50, model: SBX-EE256, role: fru_board, fru: FRONT_IO_BOARD, registers: {0x00: 0x01, 0x01: 0x00}}
     - id: 5
       name: bmc-i2c-5-fans
       owner: bmc

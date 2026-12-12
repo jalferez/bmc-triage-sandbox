@@ -1,0 +1,253 @@
+"""Move the node forward in time.
+
+Nothing runs in the background. Every command calls tick(), which replays the
+time since the last tick in small steps and writes whatever log entries a
+real BMC/kernel would have written along the way (threshold events, boot
+messages, AER errors, throttling).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from triagelab.core import bootlog
+from triagelab.core.derive import OS_BOOT_OFFSET_S, View, derive
+from triagelab.core.models import (
+    BootProgress,
+    LogEntry,
+    LogName,
+    ManagerState,
+    NodeState,
+    SensorKind,
+    Severity,
+)
+from triagelab.core.store import Tx
+
+STEP_S = 5.0
+MAX_STEPS = 720
+
+_STATUS_TEXT = {
+    "nc_high": ("Upper Non-critical going high", Severity.WARNING),
+    "c_high": ("Upper Critical going high", Severity.CRITICAL),
+    "nr_high": ("Upper Non-recoverable going high", Severity.CRITICAL),
+    "nc_low": ("Lower Non-critical going low", Severity.WARNING),
+    "c_low": ("Lower Critical going low", Severity.CRITICAL),
+    "nr_low": ("Lower Non-recoverable going low", Severity.CRITICAL),
+}
+_SENSOR_TYPE = {
+    SensorKind.TEMPERATURE: "Temperature",
+    SensorKind.VOLTAGE: "Voltage",
+    SensorKind.FAN: "Fan",
+    SensorKind.POWER: "Power Supply",
+    SensorKind.CURRENT: "Current",
+}
+
+
+def _steps(start: datetime, end: datetime) -> list[datetime]:
+    total = (end - start).total_seconds()
+    if total <= 0:
+        return [end]
+    step = max(STEP_S, total / MAX_STEPS)
+    out, t = [], start + timedelta(seconds=step)
+    while t < end:
+        out.append(t)
+        t += timedelta(seconds=step)
+    out.append(end)
+    return out
+
+
+def _sel(tx: Tx, ts: datetime, msg: str, sev: Severity, **kw) -> None:
+    tx.append_log(LogEntry(log=LogName.SEL, ts=ts, message=msg, severity=sev, **kw))
+
+
+def _dmesg(tx: Tx, ts: datetime, msg: str, level: str = "info") -> None:
+    sev = {"warn": Severity.WARNING, "err": Severity.CRITICAL}.get(level, Severity.OK)
+    tx.append_log(
+        LogEntry(log=LogName.DMESG, ts=ts, message=msg, severity=sev, data={"level": level})
+    )
+
+
+def _sensor_events(tx: Tx, node: NodeState, view: View) -> None:
+    for sid, r in view.readings.items():
+        old = node.sim.sensor_status.get(sid, "ok")
+        new = r.status
+        node.sim.sensor_status[sid] = new
+        if old == new or "ns" in (old, new):
+            continue  # not scanning (host off / BMC rebooting) isn't an event
+        sensor = node.sensor(sid)
+        stype = _SENSOR_TYPE[sensor.kind]
+        common = {"sensor": sensor.name, "sensor_type": stype, "data": {"sensor_id": sid}}
+        if old in _STATUS_TEXT:
+            text, _ = _STATUS_TEXT[old]
+            _sel(
+                tx,
+                view.now,
+                f"{sensor.name}: {text}",
+                Severity.OK,
+                direction="Deasserted",
+                **common,
+            )
+        elif old == "fail":
+            _sel(
+                tx,
+                view.now,
+                f"{sensor.name}: reading available",
+                Severity.OK,
+                direction="Deasserted",
+                **common,
+            )
+        if new in _STATUS_TEXT:
+            text, sev = _STATUS_TEXT[new]
+            reading = f"reading {r.value:g} {sensor.unit}"
+            _sel(
+                tx,
+                view.now,
+                f"{sensor.name}: {text} ({reading})",
+                sev,
+                direction="Asserted",
+                **common,
+            )
+        elif new == "fail":
+            _sel(
+                tx,
+                view.now,
+                f"{sensor.name}: reading unavailable",
+                Severity.CRITICAL,
+                direction="Asserted",
+                **common,
+            )
+
+
+def _boot_events(tx: Tx, node: NodeState, view: View) -> None:
+    s = node.system
+    old, new = s.boot_progress, view.boot_progress
+    s.post_code = view.post_code
+    if view.post_stalled and not node.sim.stall_logged:
+        node.sim.stall_logged = True
+        for f in node.active_faults("dimm_training_failure"):
+            _sel(
+                tx,
+                view.now,
+                f"Memory: {f.target} training failure, slot disabled",
+                Severity.CRITICAL,
+                sensor=f.target,
+                sensor_type="Memory",
+                direction="Asserted",
+                data={"post_code": view.post_code},
+            )
+        _sel(
+            tx,
+            view.now,
+            f"System Firmware Progress: POST error, code {view.post_code:#04x}",
+            Severity.CRITICAL,
+            sensor="POST Status",
+            sensor_type="System Firmware Progress",
+            direction="Asserted",
+        )
+    if old == new:
+        return
+    s.boot_progress = new
+    if new is BootProgress.OS_BOOT_STARTED or (
+        new is BootProgress.OS_RUNNING and s.host_boot_at is None
+    ):
+        assert s.power_on_at is not None
+        s.host_boot_at = s.power_on_at + timedelta(seconds=OS_BOOT_OFFSET_S)
+        tx.clear_log(LogName.DMESG)  # fresh kernel, fresh ring buffer
+        boot_view = derive(node, max(view.now, s.host_boot_at))
+        for e in bootlog.os_boot_dmesg(boot_view.node, s.host_boot_at):
+            tx.append_log(e)
+        node.sim.aer_logged = {}
+        node.sim.throttle_events = {}
+    if new is BootProgress.OS_RUNNING:
+        _sel(
+            tx,
+            view.now,
+            "OS Boot: boot completed",
+            Severity.OK,
+            sensor="OS Boot",
+            sensor_type="OS Boot",
+            direction="Asserted",
+        )
+
+
+def _aer_events(tx: Tx, node: NodeState, view: View) -> None:
+    if not view.host_up:
+        return
+    for dev in view.node.pcie.devices:
+        logged = node.sim.aer_logged.get(dev.bdf, 0)
+        if dev.aer.correctable <= logged:
+            continue
+        node.sim.aer_logged[dev.bdf] = dev.aer.correctable
+        port = dev.parent or dev.bdf
+        _dmesg(
+            tx,
+            view.now,
+            f"pcieport {port}: AER: Corrected error message received from {dev.bdf}",
+            "warn",
+        )
+        _dmesg(
+            tx,
+            view.now,
+            f"{dev.driver or 'pci'} {dev.bdf}: PCIe Bus Error: severity=Corrected, "
+            "type=Physical Layer, (Receiver ID)",
+            "warn",
+        )
+        _dmesg(
+            tx,
+            view.now,
+            f"{dev.driver or 'pci'} {dev.bdf}:   device [{dev.vendor_id:04x}:{dev.device_id:04x}] "
+            "error status/mask=00000001/0000e000",
+            "warn",
+        )
+        _dmesg(tx, view.now, f"{dev.driver or 'pci'} {dev.bdf}:    [ 0] RxErr", "warn")
+
+
+def _throttle_events(tx: Tx, node: NodeState, view: View) -> None:
+    sim = node.sim
+    if not view.host_up:
+        return
+    due = sim.last_throttle_log is None or (view.now - sim.last_throttle_log).total_seconds() >= 60
+    for cpu in view.node.system.cpus:
+        count = sim.throttle_events.get(cpu.id, 0)
+        if cpu.id in view.throttling:
+            if count == 0 or due:
+                sim.throttle_events[cpu.id] = count + 1
+                sim.last_throttle_log = view.now
+                n = cpu.id.removeprefix("CPU")
+                _dmesg(
+                    tx,
+                    view.now,
+                    f"CPU{n}: Package temperature above threshold, cpu clock throttled "
+                    f"(total events = {count + 1})",
+                    "warn",
+                )
+        elif count > 0:
+            sim.throttle_events[cpu.id] = 0
+            n = cpu.id.removeprefix("CPU")
+            _dmesg(tx, view.now, f"CPU{n}: Package temperature/speed normal")
+
+
+def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
+    m = node.manager
+    if m.state is ManagerState.REBOOTING and view.bmc_up:
+        m.state = ManagerState.ENABLED
+        assert m.booted_at is not None
+        for e in bootlog.bmc_start_entries(node, m.booted_at):
+            tx.append_log(e)
+
+
+def tick(tx: Tx, node: NodeState, now: datetime) -> View:
+    """Advance the node to `now`, logging events on the way. Returns the view at `now`."""
+    last = node.sim_last_tick or now
+    view = None
+    for t in _steps(last, now):
+        view = derive(node, t)
+        _bmc_events(tx, node, view)
+        _boot_events(tx, node, view)
+        if view.bmc_up:
+            _sensor_events(tx, node, view)
+        _aer_events(tx, node, view)
+        _throttle_events(tx, node, view)
+    node.sim_last_tick = now
+    assert view is not None
+    return derive(node, now)

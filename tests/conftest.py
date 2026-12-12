@@ -1,17 +1,31 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from triagelab.core import clock
+from triagelab.core.baseline import initialize
 from triagelab.core.store import Store
 
 FIXED_NOW = datetime(2026, 1, 15, 12, 0, 0, tzinfo=UTC)
 
 
+class FakeClock:
+    def __init__(self, start: datetime) -> None:
+        self.t = start
+
+    def __call__(self) -> datetime:
+        return self.t
+
+    def advance(self, seconds: float) -> datetime:
+        self.t += timedelta(seconds=seconds)
+        return self.t
+
+
 @pytest.fixture(autouse=True)
-def fixed_clock():
-    clock.set_clock(lambda: FIXED_NOW)
-    yield
+def clk():
+    c = FakeClock(FIXED_NOW)
+    clock.set_clock(c)
+    yield c
     clock.reset_clock()
 
 
@@ -20,3 +34,9 @@ def store(tmp_path, monkeypatch):
     db = tmp_path / "node.db"
     monkeypatch.setenv("TRIAGELAB_DB", str(db))
     return Store.open(db)
+
+
+@pytest.fixture
+def node_store(store):
+    initialize(store)
+    return store

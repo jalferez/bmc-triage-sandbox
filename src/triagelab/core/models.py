@@ -102,6 +102,7 @@ class System(_Model):
     power_state: PowerState = PowerState.ON
     boot_progress: BootProgress = BootProgress.OS_RUNNING
     post_code: int = 0x00
+    power_on_at: datetime | None = None  # when POST started
     host_boot_at: datetime | None = None  # dmesg t=0
     os_name: str = "Sandbox Linux 6.8.0-sbx"
     cpus: list[Cpu]
@@ -149,6 +150,7 @@ class Sensor(_Model):
     thresholds: Thresholds = Field(default_factory=Thresholds)
     entity: str | None = None  # FAN1, CPU0, PSU1...
     source: I2cSource | None = None
+    standby: bool = False  # still reads with the host off
 
 
 class Fan(_Model):
@@ -186,6 +188,7 @@ class I2cDevice(_Model):
     addr: int
     model: str
     role: str
+    fru: str | None = None  # replaceable part this chip sits on
     registers: dict[int, int] = Field(default_factory=dict)
 
     @field_validator("addr")
@@ -252,7 +255,18 @@ class Fault(_Model):
     target: str
     params: dict[str, Any] = Field(default_factory=dict)
     injected_at: datetime
+    fixed_by: list[str] = Field(default_factory=list)  # e.g. "reseat:SLOT2"
     resolved: bool = False
+    resolved_at: datetime | None = None
+
+
+class SimState(_Model):
+    # what the sim has already logged, so events only fire on changes
+    sensor_status: dict[str, str] = Field(default_factory=dict)
+    aer_logged: dict[str, int] = Field(default_factory=dict)
+    throttle_events: dict[str, int] = Field(default_factory=dict)
+    last_throttle_log: datetime | None = None
+    stall_logged: bool = False
 
 
 # node
@@ -267,6 +281,7 @@ class NodeState(_Model):
     i2c: I2c
     pcie: Pcie
     faults: list[Fault] = Field(default_factory=list)
+    sim: SimState = Field(default_factory=SimState)
     sim_last_tick: datetime | None = None
 
     # each of these is saved as its own JSON doc
@@ -277,6 +292,7 @@ class NodeState(_Model):
         "i2c",
         "pcie",
         "faults",
+        "sim",
     )
 
     def sensor(self, sensor_id: str) -> Sensor:
@@ -291,6 +307,13 @@ class NodeState(_Model):
             if key in (d.bdf, d.bdf.removeprefix("0000:"), d.slot):
                 return d
         raise KeyError(key)
+
+    def active_faults(self, fault_type: str | None = None) -> list[Fault]:
+        return [
+            f
+            for f in self.faults
+            if not f.resolved and (fault_type is None or f.type == fault_type)
+        ]
 
     def i2c_bus(self, bus_id: int) -> I2cBus:
         for b in self.i2c.buses:
