@@ -22,6 +22,12 @@ def _dmesg(boot_at: datetime, offset_s: float, msg: str, level: str = "info") ->
     )
 
 
+def _gbps(speed_gts: float, width: int) -> float:
+    # 128b/130b encoding for 8 GT/s and up, 8b/10b below
+    eff = 128 / 130 if speed_gts >= 8 else 0.8
+    return speed_gts * width * eff
+
+
 def _link_str(d: PcieDevice) -> str:
     assert d.link is not None
     return f"{d.link.sta_speed_gts:g} GT/s PCIe x{d.link.sta_width} link"
@@ -44,7 +50,29 @@ def bmc_start_entries(node: NodeState, at: datetime) -> list[LogEntry]:
             ts=at,
             message=f"BMC started, firmware version {fw}",
         ),
+    ] + [
+        journal(at - timedelta(seconds=BMC_SERVICES_BEFORE_UP_S - i), unit, pid, msg)
+        for i, (unit, pid, msg) in enumerate(BMC_SERVICE_JOURNAL)
     ]
+
+
+# (unit, pid, message) written to the BMC journal on every BMC boot
+BMC_SERVICE_JOURNAL = [
+    ("systemd", 1, "Started Journal Service."),
+    ("sbx-statemgr", 288, "BMC state: Ready"),
+    ("sbx-sensord", 412, "monitoring 17 sensors on i2c-1, i2c-3, i2c-5"),
+    ("sbx-fand", 398, "fan control started, 6 zones, policy: balanced"),
+    ("sbx-seld", 301, "SEL logger started"),
+    ("sbx-ipmid", 455, "listening on KCS and LAN (623/udp)"),
+    ("sbx-redfishd", 470, "Redfish service listening on 443/tcp"),
+]
+BMC_SERVICES_BEFORE_UP_S = 8
+
+
+def journal(ts: datetime, unit: str, pid: int, msg: str, sev: Severity = Severity.OK) -> LogEntry:
+    return LogEntry(
+        log=LogName.JOURNAL, ts=ts, message=msg, severity=sev, data={"unit": unit, "pid": pid}
+    )
 
 
 def host_power_on_entries(at: datetime) -> list[LogEntry]:
@@ -80,7 +108,7 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
         out.append(_dmesg(boot_at, t, msg, level))
 
     add(f"Linux version {s.os_name.split()[-1]} (builder@sandbox) #1 SMP", dt=0.0)
-    add("Command line: BOOT_IMAGE=/vmlinuz root=/dev/nvme0n1p2 ro quiet")
+    add("Command line: BOOT_IMAGE=/vmlinuz root=/dev/nvme0n1p2 ro console=ttyS0,115200")
     add(f"DMI: {s.model}, BIOS {s.bios_version}")
     total_gb = sum(d.size_gb for d in s.dimms if d.present)
     add(f"Memory: {total_gb * 1024 * 1024}K/{total_gb * 1024 * 1024}K available")
@@ -100,11 +128,18 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
         )
     for d in node.pcie.devices:
         if d.kind == "endpoint" and d.link is not None:
-            add(
-                f"pci {d.bdf}: {d.link.sta_speed_gts * d.link.sta_width * 0.985:.3f} "
-                f"Gb/s available PCIe bandwidth ({_link_str(d)})",
-                dt=0.0009,
-            )
+            ln = d.link
+            bw = _gbps(ln.sta_speed_gts, ln.sta_width)
+            msg = f"pci {d.bdf}: {bw:.3f} Gb/s available PCIe bandwidth"
+            if (ln.sta_speed_gts, ln.sta_width) < (ln.cap_speed_gts, ln.cap_width):
+                msg += (
+                    f", limited by {_link_str(d)} at {d.parent}"
+                    f" (capable of {_gbps(ln.cap_speed_gts, ln.cap_width):.3f} Gb/s with "
+                    f"{ln.cap_speed_gts:g} GT/s PCIe x{ln.cap_width} link)"
+                )
+            else:
+                msg = msg.replace("bandwidth", f"bandwidth ({_link_str(d)})")
+            add(msg, dt=0.0009)
 
     add("pcieport 0000:00:1c.0: AER: enabled with IRQ 24", dt=0.42)
     add("EDAC MC0: Giving out device to module sbx_edac controller SBX_MC: DEV mc0 (POLLED)")

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from triagelab.core import bootlog
+from triagelab.core.bootlog import journal
 from triagelab.core.derive import BMC_REBOOT_S, derive
 from triagelab.core.models import (
     BootProgress,
@@ -89,6 +90,7 @@ def _power_off(tx: Tx, node: NodeState, now: datetime) -> None:
 def reset_system(tx: Tx, node: NodeState, now: datetime, reset_type: ResetType | str) -> Result:
     _require_bmc(node, now)
     rt = ResetType(reset_type)
+    tx.append_log(journal(now, "sbx-powerctl", 330, f"host power request: {rt.value}"))
     on = node.system.power_state is PowerState.ON
 
     if rt is ResetType.ON:
@@ -131,6 +133,7 @@ def reset_system(tx: Tx, node: NodeState, now: datetime, reset_type: ResetType |
 def reset_bmc(tx: Tx, node: NodeState, now: datetime) -> Result:
     _require_bmc(node, now)
     m = node.manager
+    tx.append_log(journal(now, "systemd", 1, "Reached target Reboot."))
     m.state = ManagerState.REBOOTING
     m.booted_at = now + timedelta(seconds=BMC_REBOOT_S)
     tx.append_log(LogEntry(log=LogName.EVENT, ts=now, message="BMC reset requested"))

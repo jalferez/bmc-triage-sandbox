@@ -134,6 +134,24 @@ def status() -> None:
     console.print(t)
 
 
+@app.command("console")
+def console_cmd(
+    target: Annotated[str, typer.Argument(help="bmc or host")],
+) -> None:
+    """Connect to the serial console of the BMC or the host."""
+    if target not in ("bmc", "host"):
+        err.print("[red]Console target must be bmc or host[/red]")
+        raise typer.Exit(code=2)
+    from triagelab.console.console import open_console
+
+    try:
+        code = open_console(_store(), target)
+    except StoreNotInitialized:
+        err.print("[red]No sandbox node found.[/red] Run [bold]lab init[/bold] first.")
+        raise typer.Exit(code=1) from None
+    raise typer.Exit(code=code)
+
+
 # power / bmc
 
 _POWER = {

@@ -14,19 +14,18 @@ to practice it too.
 
 Work in progress. What works right now:
 
-- node state model (system, BMC, chassis, sensors, I2C, PCIe, faults, logs)
-- SQLite storage
-- simulation: sensors move over time, threshold crossings land in the SEL,
-  the host goes through POST/boot stages, dmesg is rebuilt on every boot
+- a simulated node with a BMC, sensors, fans, PSUs, I2C buses, PCIe devices and logs
+- serial consoles for the BMC and the host, with boot output and a login prompt
+- BMC shell: `ipmitool`, `i2cdetect`, `i2cget`, `journalctl`, `reboot`
+- host shell: `lspci`, `dmesg`, `ipmitool` (in-band), `i2cdetect`, `reboot`, `poweroff`
+- simulation: sensors move over time, threshold events land in the SEL, the
+  host goes through POST and boot, the BMC daemons log to their journal
 - four fault types: degraded PCIe link, dead I2C device, failed fan, DIMM that
   fails memory training
-- power on/off/restart, BMC reset, SEL clear, reseat/replace parts (with rules,
-  like no pulling PCIe cards with the host on)
 
 Coming next:
 
 - Redfish style REST API (FastAPI)
-- fake `lspci`, `i2cdetect`, `i2cget`, `ipmitool` and `dmesg` inside `lab shell`
 - guided scenarios with a brief, hints and grading
 
 ## Setup (Linux or WSL)
@@ -48,12 +47,48 @@ On a fresh Ubuntu/WSL install you might need `sudo apt install python3-venv` fir
 ```bash
 lab init                 # create a healthy node
 lab status               # summary
+lab console bmc          # BMC serial console (login: admin / sandbox)
+lab console host         # host serial console (same login)
+lab reset -y             # put everything back to healthy
+```
+
+The first time you open a console after a boot you see that boot scroll by
+(bootloader, kernel, services). After that it goes straight to the login
+prompt. Reboot the BMC or the host and you get the new boot output next time.
+
+Inside the BMC:
+
+```bash
+ipmitool sdr elist
+ipmitool sel elist
+ipmitool chassis status
+ipmitool chassis power cycle
+ipmitool sol activate    # jump to the host's console, Ctrl+C to come back
+i2cdetect -l
+i2cdetect -y 3
+i2cget -y -f 3 0x48 0x00
+journalctl -p err
+reboot
+```
+
+Inside the host:
+
+```bash
+lspci -tv
+lspci -vv -s 3b:00.0
+dmesg -T --level=err,warn
+ipmitool sel list
+reboot
+```
+
+Things you can do from outside, like a tech standing at the rack:
+
+```bash
 lab power off|on|force-off|restart|cycle
 lab bmc reset
 lab hw parts             # what you can reseat/replace
 lab hw reseat SLOT2
 lab hw replace FAN2
-lab reset -y             # put everything back to healthy
 ```
 
 Until the scenarios are done you can break things by hand. These are dev
@@ -67,7 +102,6 @@ lab fault inject i2c_device_dead 3:0x48
 lab fault inject dimm_training_failure DIMM_B2   # shows up on the next boot
 lab debug sensors
 lab debug log sel
-lab debug log dmesg -n 20
 ```
 
 The node is stored in `~/.local/share/triagelab/node.db`. Use `--db PATH` or set
@@ -85,6 +119,8 @@ along the way.
 ```
 src/triagelab/core/   models, storage, sim, faults, actions, boot logs
 src/triagelab/cli/    the lab command
+src/triagelab/console/ serial consoles, boot output, login, shells
+src/triagelab/tools/  mock ipmitool, i2c tools, lspci, dmesg, journalctl
 src/triagelab/data/   baseline node definition (yaml)
 docs/                 POST codes and other reference
 tests/

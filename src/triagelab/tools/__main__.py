@@ -1,0 +1,65 @@
+"""Entry point the shell shims call: python -m triagelab.tools CONTEXT TOOL [ARGS...]"""
+
+from __future__ import annotations
+
+import sys
+
+from triagelab.core.actions import ActionError
+from triagelab.core.store import Store, StoreNotInitialized
+from triagelab.tools import hosttools, i2c, ipmitool
+from triagelab.tools.common import DISCONNECT, Disconnected, Env, Usage
+
+TOOLS = {
+    "bmc": {
+        "ipmitool": ipmitool.main,
+        "i2cdetect": i2c.i2cdetect,
+        "i2cget": i2c.i2cget,
+        "journalctl": hosttools.journalctl,
+        "reboot": hosttools.bmc_reboot,
+    },
+    "host": {
+        "lspci": hosttools.lspci,
+        "dmesg": hosttools.dmesg,
+        "ipmitool": ipmitool.main,
+        "i2cdetect": i2c.i2cdetect,
+        "i2cget": i2c.i2cget,
+        "reboot": lambda env, args: hosttools.host_power(env, args, reboot=True),
+        "poweroff": lambda env, args: hosttools.host_power(env, args, reboot=False),
+        "shutdown": hosttools.shutdown,
+    },
+}
+
+
+def run(ctx: str, tool: str, args: list[str], store: Store | None = None) -> int:
+    fn = TOOLS.get(ctx, {}).get(tool)
+    if fn is None:
+        print(f"-bash: {tool}: command not found", file=sys.stderr)
+        return 127
+    env = Env(ctx=ctx, store=store or Store.open(), argv=[tool, *args])
+    try:
+        return fn(env, args)
+    except Usage as e:
+        print(e, file=sys.stderr)
+        return 1
+    except ActionError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    except Disconnected as e:
+        print(f"Connection to {e.hostname} closed by remote host.", flush=True)
+        return DISCONNECT
+    except StoreNotInitialized:
+        print("lab: no sandbox node, run `lab init`", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        print("usage: python -m triagelab.tools CONTEXT TOOL [ARGS...]", file=sys.stderr)
+        return 2
+    return run(sys.argv[1], sys.argv[2], sys.argv[3:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

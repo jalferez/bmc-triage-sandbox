@@ -66,6 +66,7 @@ class LogName(StrEnum):
     SEL = "sel"
     DMESG = "dmesg"
     EVENT = "event"
+    JOURNAL = "journal"  # BMC's own system journal
 
 
 class Severity(StrEnum):
@@ -267,6 +268,10 @@ class SimState(_Model):
     throttle_events: dict[str, int] = Field(default_factory=dict)
     last_throttle_log: datetime | None = None
     stall_logged: bool = False
+    sensor_err_logged: dict[str, datetime] = Field(default_factory=dict)
+    failsafe_logged: bool = False
+    # which boot was last shown on each console ("bmc"/"host" -> boot start time)
+    console_seen: dict[str, datetime] = Field(default_factory=dict)
 
 
 # node

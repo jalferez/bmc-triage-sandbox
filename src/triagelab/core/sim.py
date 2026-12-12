@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from triagelab.core import bootlog
+from triagelab.core.bootlog import journal
 from triagelab.core.derive import OS_BOOT_OFFSET_S, View, derive
 from triagelab.core.models import (
     BootProgress,
@@ -95,6 +96,16 @@ def _sensor_events(tx: Tx, node: NodeState, view: View) -> None:
                 Severity.OK,
                 direction="Deasserted",
                 **common,
+            )
+        if sensor.kind is SensorKind.FAN and r.value == 0.0 and new in _STATUS_TEXT:
+            tx.append_log(
+                journal(
+                    view.now,
+                    "sbx-fand",
+                    398,
+                    f"{sensor.name}: tach reads 0 RPM, fan marked failed",
+                    Severity.CRITICAL,
+                )
             )
         if new in _STATUS_TEXT:
             text, sev = _STATUS_TEXT[new]
@@ -227,6 +238,50 @@ def _throttle_events(tx: Tx, node: NodeState, view: View) -> None:
             _dmesg(tx, view.now, f"CPU{n}: Package temperature/speed normal")
 
 
+def _journal_events(tx: Tx, node: NodeState, view: View) -> None:
+    # what the BMC daemons complain about in their own journal
+    sim = node.sim
+    for sid, r in view.readings.items():
+        sensor = node.sensor(sid)
+        if r.status == "fail" and sensor.source:
+            last = sim.sensor_err_logged.get(sid)
+            if last is None or (view.now - last).total_seconds() >= 120:
+                sim.sensor_err_logged[sid] = view.now
+                src = sensor.source
+                tx.append_log(
+                    journal(
+                        view.now,
+                        "sbx-sensord",
+                        412,
+                        f"{sensor.name}: read failed on i2c-{src.bus} addr {src.addr:#04x} reg "
+                        f"{src.reg:#04x}: No such device or address (-6)",
+                        Severity.CRITICAL,
+                    )
+                )
+        elif sid in sim.sensor_err_logged and r.status != "fail":
+            del sim.sensor_err_logged[sid]
+            tx.append_log(journal(view.now, "sbx-sensord", 412, f"{sensor.name}: reading restored"))
+    if view.fan_failsafe and not sim.failsafe_logged:
+        sim.failsafe_logged = True
+        why = (
+            "temperature input missing"
+            if any(r.status == "fail" for r in view.readings.values())
+            else "fan failure detected"
+        )
+        tx.append_log(
+            journal(
+                view.now,
+                "sbx-fand",
+                398,
+                f"{why}, entering failsafe: all zones 100% PWM",
+                Severity.WARNING,
+            )
+        )
+    elif not view.fan_failsafe and sim.failsafe_logged:
+        sim.failsafe_logged = False
+        tx.append_log(journal(view.now, "sbx-fand", 398, "leaving failsafe, policy: balanced"))
+
+
 def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
     m = node.manager
     if m.state is ManagerState.REBOOTING and view.bmc_up:
@@ -246,6 +301,7 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
         _boot_events(tx, node, view)
         if view.bmc_up:
             _sensor_events(tx, node, view)
+            _journal_events(tx, node, view)
         _aer_events(tx, node, view)
         _throttle_events(tx, node, view)
     node.sim_last_tick = now
