@@ -37,10 +37,26 @@ def _slot(node: NodeState, target: str) -> str:
     return target
 
 
-def _fan(node: NodeState, target: str) -> str:
-    fans = [f.id for f in node.chassis.fans]
-    if target not in fans:
-        raise FaultError(f"unknown fan {target!r}, expected one of {fans}")
+FLOW_TARGETS = ("REAR_QD", "CPU0_PLATE", "CPU1_PLATE", "VR_PLATE")
+
+
+def _flow(node: NodeState, target: str) -> str:
+    if target not in FLOW_TARGETS:
+        raise FaultError(f"unknown flow restriction {target!r}, expected one of {FLOW_TARGETS}")
+    return target
+
+
+def _leak_part(node: NodeState, target: str) -> str:
+    parts = [p.id for p in node.chassis.cooling.parts if p.id != "LEAK_HARNESS"]
+    if target not in parts:
+        raise FaultError(f"unknown cooling part {target!r}, expected one of {parts}")
+    return target
+
+
+def _leak_sensor(node: NodeState, target: str) -> str:
+    spots = [ls.watches for ls in node.chassis.cooling.leak_sensors]
+    if target not in spots:
+        raise FaultError(f"unknown leak sensor location {target!r}, expected one of {spots}")
     return target
 
 
@@ -94,11 +110,25 @@ FAULT_TYPES: dict[str, FaultType] = {
             fixes=_i2c_fixes,
         ),
         FaultType(
-            "fan_failure",
-            "fan stops spinning, CPUs heat up",
-            defaults={"rise_c": 46.0, "tau_s": 180.0},
-            check_target=_fan,
+            "coolant_flow_low",
+            "coolant flow restricted (half-seated quick disconnect or clogged cold plate)",
+            defaults={"tau_s": 150.0},
+            check_target=_flow,
+            fixes=lambda n, t: [f"reseat:{t}"] if t == "REAR_QD" else [f"replace:{t}"],
+        ),
+        FaultType(
+            "coolant_leak",
+            "a cooling part starts leaking, its leak sensor trips, then the drip tray",
+            defaults={"drip_s": 45.0},
+            check_target=_leak_part,
             fixes=lambda n, t: [f"replace:{t}"],
+        ),
+        FaultType(
+            "leak_sensor_fault",
+            "leak sensor cable shorted (false leak) or open (sensor failure)",
+            defaults={"mode": "short"},
+            check_target=_leak_sensor,
+            fixes=lambda n, t: ["reseat:LEAK_HARNESS", "replace:LEAK_HARNESS"],
         ),
         FaultType(
             "dimm_training_failure",

@@ -45,8 +45,8 @@ def _session(audit: bool = True) -> Iterator[Session]:
     try:
         with session(_store(), "lab" if audit else None, command) as s:
             yield s
-    except StoreNotInitialized:
-        err.print("[red]No sandbox node found.[/red] Run [bold]lab init[/bold] first.")
+    except StoreNotInitialized as e:
+        err.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from None
     except ActionError as e:
         err.print(f"[red]Error:[/red] {e}")
@@ -148,8 +148,8 @@ def console_cmd(
 
     try:
         code = open_console(_store(), target)
-    except StoreNotInitialized:
-        err.print("[red]No sandbox node found.[/red] Run [bold]lab init[/bold] first.")
+    except StoreNotInitialized as e:
+        err.print(f"[red]{e}[/red]")
         raise typer.Exit(code=1) from None
     raise typer.Exit(code=code)
 

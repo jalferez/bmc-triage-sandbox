@@ -60,8 +60,9 @@ def bmc_start_entries(node: NodeState, at: datetime) -> list[LogEntry]:
 BMC_SERVICE_JOURNAL = [
     ("systemd", 1, "Started Journal Service."),
     ("sbx-statemgr", 288, "BMC state: Ready"),
-    ("sbx-sensord", 412, "monitoring 17 sensors on i2c-1, i2c-3, i2c-5"),
-    ("sbx-fand", 398, "fan control started, 6 zones, policy: balanced"),
+    ("sbx-sensord", 412, "monitoring 40 sensors on i2c-1 to i2c-5 and PECI"),
+    ("sbx-coold", 398, "cooling manager started: direct liquid cooling, no fans"),
+    ("sbx-leakd", 405, "leak detection armed, 6 channels, response: power-off after 20s"),
     ("sbx-seld", 301, "SEL logger started"),
     ("sbx-ipmid", 455, "listening on KCS and LAN (623/udp)"),
     ("sbx-redfishd", 470, "Redfish service listening on 443/tcp"),
@@ -112,7 +113,7 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
     add(f"DMI: {s.model}, BIOS {s.bios_version}")
     total_gb = sum(d.size_gb for d in s.dimms if d.present)
     add(f"Memory: {total_gb * 1024 * 1024}K/{total_gb * 1024 * 1024}K available")
-    ncpu = sum(c.cores for c in s.cpus)
+    ncpu = sum(c.cores for c in s.cpus) * (2 if s.firmware.hyperthreading else 1)
     add(f"smpboot: Allowing {ncpu} CPUs, 0 hotplug CPUs", dt=0.012)
     add(f"smp: Brought up {len(s.cpus)} nodes, {ncpu} CPUs", dt=0.21)
     for c in s.cpus:
@@ -149,11 +150,14 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
         "nvme": "nvme nvme0: pci function {bdf}, 1 namespace(s), 3.84 TB",
         "sbxraid": "sbxraid {bdf}: controller ready, 8 ports, firmware 7.1.4",
         "sbxvga": "sbxvga {bdf}: framebuffer 1024x768 enabled",
+        "xhci_hcd": "xhci_hcd {bdf}: xHCI Host Controller, USB 3.2, 4 ports",
     }
     for d in node.pcie.devices:
         if d.driver in drivers:
             add(drivers[d.driver].format(bdf=d.bdf), dt=0.15)
 
-    add("systemd[1]: Detected architecture x86-64.", dt=1.8)
+    add("usb 1-2: new SuperSpeed USB device, product: SBX-TOOLS", dt=0.4)
+    add("sd 0:0:0:0: [sda] 62521344 512-byte logical blocks: (32.0 GB/29.8 GiB)", dt=0.2)
+    add("systemd[1]: Detected architecture x86-64.", dt=1.2)
     add("systemd[1]: Reached target Multi-User System.", dt=4.2)
     return out

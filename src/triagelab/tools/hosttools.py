@@ -22,6 +22,7 @@ _CLASS = {
     0x0104: "RAID bus controller",
     0x0200: "Ethernet controller",
     0x0108: "Non-Volatile memory controller",
+    0x0C03: "USB controller",
 }
 
 
@@ -325,3 +326,116 @@ def shutdown(env: Env, args: list[str]) -> int:
     if "-r" in args:
         return host_power(env, args, reboot=True)
     return host_power(env, args, reboot=False)
+
+
+def systemctl(env: Env, args: list[str]) -> int:
+    words = [a for a in args if not a.startswith("-")]
+    if words[:1] == ["reboot"]:
+        if "--firmware-setup" in args:
+            with env.session() as s:
+                s.node.system.firmware.setup_on_next_boot = True
+            print("Requesting the firmware to stop in Setup on the next boot.")
+        return host_power(env, args, reboot=True)
+    if words[:1] in (["poweroff"], ["halt"]):
+        return host_power(env, args, reboot=False)
+    raise Usage("systemctl: only 'reboot [--firmware-setup]' and 'poweroff' work in the sandbox")
+
+
+# efibootmgr
+
+
+def _efi_entry(s, opt, verbose: bool) -> str:
+    from triagelab.core import uefi
+
+    star = "*" if opt.active else " "
+    line = f"Boot{opt.num:04X}{star} {opt.desc}"
+    if verbose:
+        line += f"\t{uefi.option_path(s.node, opt)}"
+    return line
+
+
+def _hex4(text: str) -> int:
+    try:
+        return int(text, 16)
+    except ValueError:
+        raise Usage(f"efibootmgr: invalid boot number '{text}'") from None
+
+
+def efibootmgr(env: Env, args: list[str]) -> int:
+    from triagelab.core.models import BootOption
+
+    verbose = "-v" in args or "--verbose" in args
+    opts = {a: args[i + 1] for i, a in enumerate(args[:-1]) if a.startswith("-")}
+    with env.session() as s:
+        fw = s.node.system.firmware
+        changed = True
+        if "-o" in opts or "--bootorder" in opts:
+            raw = opts.get("-o") or opts["--bootorder"]
+            order = [_hex4(x) for x in raw.split(",") if x]
+            missing = [f"{n:04X}" for n in order if fw.option(n) is None]
+            if missing:
+                raise Usage(f"efibootmgr: Boot{missing[0]} does not exist")
+            fw.boot_order = order
+        elif "-n" in opts or "--bootnext" in opts:
+            num = _hex4(opts.get("-n") or opts["--bootnext"])
+            if fw.option(num) is None:
+                raise Usage(f"efibootmgr: Boot{num:04X} does not exist")
+            fw.boot_next = num
+        elif "-N" in args or "--delete-bootnext" in args:
+            fw.boot_next = None
+        elif "-t" in opts or "--timeout" in opts:
+            fw.timeout_s = int_arg(opts.get("-t") or opts["--timeout"], "timeout")
+        elif "-b" in opts or "--bootnum" in opts:
+            num = _hex4(opts.get("-b") or opts["--bootnum"])
+            opt = fw.option(num)
+            if opt is None:
+                raise Usage(f"efibootmgr: Boot{num:04X} does not exist")
+            if "-B" in args or "--delete-bootnum" in args:
+                fw.boot_options = [o for o in fw.boot_options if o.num != num]
+                fw.boot_order = [n for n in fw.boot_order if n != num]
+            elif "-A" in args or "--inactive" in args:
+                opt.active = False
+            elif "-a" in args or "--active" in args:
+                opt.active = True
+            else:
+                raise Usage("efibootmgr: -b needs one of -a, -A or -B")
+            fw.boot_options = list(fw.boot_options)
+        elif "-c" in args or "--create" in args:
+            label = opts.get("-L") or opts.get("--label") or "Linux"
+            loader = opts.get("-l") or opts.get("--loader") or "\\EFI\\sandbox\\shimx64.efi"
+            disk = opts.get("-d") or opts.get("--disk") or "/dev/nvme0n1"
+            if not disk.startswith("/dev/nvme0n1"):
+                raise Usage(f"efibootmgr: {disk} has no EFI System Partition the firmware can see")
+            used = {o.num for o in fw.boot_options}
+            num = next(n for n in range(0x10000) if n not in used)
+            new = BootOption(
+                num=num, desc=label, kind="os", device="nvme0", file=loader.replace("/", "\\")
+            )
+            fw.boot_options = [*fw.boot_options, new]
+            fw.boot_order = [num, *fw.boot_order]
+        else:
+            changed = False
+        if changed:
+            fw.boot_options = list(fw.boot_options)
+        cur = s.node.system.boot_entry
+        if cur is not None:
+            print(f"BootCurrent: {cur:04X}")
+        if fw.boot_next is not None:
+            print(f"BootNext: {fw.boot_next:04X}")
+        print(f"Timeout: {fw.timeout_s} seconds")
+        print(f"BootOrder: {','.join(f'{n:04X}' for n in fw.boot_order)}")
+        for o in sorted(fw.boot_options, key=lambda o: o.num):
+            print(_efi_entry(s, o, verbose))
+    return 0
+
+
+def lsblk(env: Env, args: list[str]) -> int:
+    with env.session():
+        pass
+    print("NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS")
+    print("sda           8:0    1  29.8G  0 disk ")
+    print("└─sda1        8:1    1  29.8G  0 part ")
+    print("nvme0n1     259:0    0   3.5T  0 disk ")
+    print("├─nvme0n1p1 259:1    0   512M  0 part /boot/efi")
+    print("└─nvme0n1p2 259:2    0   3.5T  0 part /")
+    return 0

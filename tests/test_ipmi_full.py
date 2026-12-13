@@ -96,9 +96,9 @@ def test_pmbus_word_reads(sh):
 
 
 def test_i2cset(sh):
-    code, out = sh("bmc", "i2cset -y -f 5 0x2c 0x40 0x5a")
+    code, out = sh("bmc", "i2cset -y -f 5 0x3a 0x40 0x5a")
     assert code == 0
-    _, out = sh("bmc", "i2cget -y -f 5 0x2c 0x40")
+    _, out = sh("bmc", "i2cget -y -f 5 0x3a 0x40")
     assert out.strip() == "0x5a"
     code, out = sh("bmc", "i2cset -y -f 6 0x50 0x10 0x00")
     assert code == 1 and "Write failed" in out
@@ -121,13 +121,15 @@ def test_sdr_variants(sh, node_store, clk):
     _, out = sh("bmc", "ipmitool sdr elist compact")
     assert "PSU Redundancy   | C5h | ok  |  10.1 | Fully Redundant" in out
     _, out = sh("bmc", "ipmitool sdr type Voltage")
-    assert "CPU0 Vcore" in out and "FAN1" not in out
-    _, out = sh("bmc", "ipmitool sdr entity 29")
-    assert out.count("RPM") == 6
-    inject(node_store, "fan_failure", "FAN3")
+    assert "CPU0 Vcore" in out and "Coolant" not in out
+    _, out = sh("bmc", "ipmitool sdr entity 30")
+    assert out.count("Leak") == 6 and "Coolant Flow" in out
+    _, out = sh("bmc", "ipmitool sdr entity 32")
+    assert "DIMM A Temp" in out and "CPU1 VDDQ" in out
+    inject(node_store, "coolant_flow_low", "CPU0_PLATE")
     clk.advance(20)
     _, out = sh("bmc", "ipmitool sdr elist compact")
-    assert "Redundancy Lost" in out
+    assert "Cooling Status   | A7h | nc  |  30.1 | Flow Low" in out
 
 
 def test_sensor_thresh_changes_events(sh, clk):
@@ -170,7 +172,7 @@ def test_chassis_extras(sh, node_store, clk):
 
     with session(node_store) as s:
         text = "\n".join(t for _, t in host_boot_lines(s.node)[0])
-    assert "PXE boot failed" in text
+    assert "PXE-E16: No valid offer received." in text
     _, out = sh("bmc", "ipmitool chassis restart_cause")
     assert "chassis power control command" in out
 
@@ -289,3 +291,20 @@ def test_bmc_console_login_uses_user_table(node_store, sh, monkeypatch):
     sh("bmc", "ipmitool user set password 2 n3wpass")
     assert not con._check_password(node_store, "bmc", "admin", "sandbox")
     assert con._check_password(node_store, "bmc", "admin", "n3wpass")
+
+
+def test_cooling_chips_on_bus5(sh, node_store, clk):
+    _, out = sh("bmc", "i2cdetect -y 5")
+    assert "UU" in out
+    _, out = sh("bmc", "i2cget -y -f 5 0x3a 0x10")
+    assert out.strip() == "0x10"  # 1.6 L/min * 10
+    _, out = sh("bmc", "i2cget -y -f 5 0x2c 0x02")
+    assert out.strip() == "0x06"  # six leak channels
+    inject(node_store, "coolant_leak", "CPU1_PLATE")
+    clk.advance(5)
+    _, out = sh("bmc", "i2cget -y -f 5 0x2c 0x00")
+    assert out.strip() == "0x02"  # channel 1 wet
+    _, out = sh("bmc", "i2cget -y -f 5 0x2c 0x11")
+    assert out.strip() == "0x12"
+    _, out = sh("bmc", "ipmitool raw 0x04 0x2d 0x30")
+    assert out.split()[0] == "10"  # flow raw reading, L/min * 10 in hex

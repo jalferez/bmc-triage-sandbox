@@ -8,16 +8,17 @@ from __future__ import annotations
 
 import getpass
 import os
+import select
 import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from triagelab.console import transcripts
+from triagelab.console import firmware, transcripts
 from triagelab.console.transcripts import BMC_HOSTNAME, HOST_HOSTNAME, Line
-from triagelab.core import clock
-from triagelab.core.derive import BMC_REBOOT_S
+from triagelab.core import actions, clock
+from triagelab.core.derive import BMC_REBOOT_S, FW_STOP_S
 from triagelab.core.models import PowerState
 from triagelab.core.runtime import session
 from triagelab.core.store import Store
@@ -38,6 +39,9 @@ TOOLS = {
         "reboot",
         "poweroff",
         "shutdown",
+        "systemctl",
+        "efibootmgr",
+        "lsblk",
     ],
 }
 
@@ -48,6 +52,7 @@ Sandbox BMC shell. Tools available here:
   ipmitool sol activate             jump to the host's serial console
   i2cdetect -l | i2cdetect -y BUS   list buses / scan a bus
   i2cget | i2cset | i2cdump         read, write, dump chip registers (-f for UU chips)
+  ipmitool sdr type "Cooling Device"   coolant loop and leak sensors
   journalctl [-b] [-n N] [-u UNIT] [-p err]
   reboot                            reboots the BMC
 Full list: docs/COMMANDS.md in the repo.
@@ -59,7 +64,11 @@ node01 shell. Tools available here:
   dmesg [-T] [--level=err,warn]
   ipmitool ...        (in-band, talks to the BMC)
   i2cdetect -l | i2cdetect -y 0 | i2cget/i2cdump -y 0 ADDR   (DIMM SPD on the SMBus)
+  efibootmgr [-v]      UEFI boot entries (-n XXXX sets BootNext, -o sets BootOrder)
+  lsblk               disks and partitions
+  systemctl reboot --firmware-setup    reboot straight into Setup
   reboot | poweroff | shutdown [-r|-h] now
+During POST on this console: F2/Del = Setup, F11 = Boot Manager, F12 = network boot.
 Type `exit` to log out.
 """,
 }
@@ -73,18 +82,88 @@ def _data_dir(store: Store) -> Path:
     return store.path.parent
 
 
-def _play(lines: list[Line], start: datetime, skip_past: bool) -> None:
-    for off, text in lines:
+# escape sequences terminals send for the POST hotkeys
+_KEYS = {
+    "\x1bOQ": "setup",  # F2
+    "\x1b[12~": "setup",  # F2 (some terminals)
+    "\x1b[3~": "setup",  # Delete
+    "\x1b": "setup",  # Esc
+    "\x1b[23~": "bootmgr",  # F11
+    "\x1b[24~": "pxe",  # F12
+}
+
+
+class KeyWatch:
+    """Reads POST hotkeys without waiting for Enter. Does nothing when stdin isn't a terminal."""
+
+    def __init__(self) -> None:
+        self.on = sys.stdin.isatty() and not _fast()
+        self._saved = None
+
+    def __enter__(self) -> KeyWatch:
+        if self.on:
+            import termios
+            import tty
+
+            fd = sys.stdin.fileno()
+            self._saved = termios.tcgetattr(fd)
+            tty.setcbreak(fd)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self._saved is not None:
+            import termios
+
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._saved)
+            self._saved = None
+
+    def wait(self, seconds: float) -> str | None:
+        if not self.on:
+            if not _fast():
+                time.sleep(seconds)
+            return None
+        ready, _, _ = select.select([sys.stdin], [], [], max(0.0, seconds))
+        if not ready:
+            return None
+        data = os.read(sys.stdin.fileno(), 16).decode(errors="ignore")
+        return _KEYS.get(data) or (_KEYS.get(data[:1]) if data == "\x1b" else None)
+
+
+def _play(
+    lines: list[Line],
+    start: datetime,
+    skip_past: bool,
+    keys: KeyWatch | None = None,
+    key_until: float = 0.0,
+    skip_lines: int | None = None,
+) -> tuple[str | None, int]:
+    """Print lines at their time offsets.
+
+    Returns (hotkey or None, how many lines are done). With skip_past, lines
+    that were already due when we got here are skipped (they were shown
+    before). skip_lines instead skips exactly that many, for picking up a
+    replay right where it stopped.
+    """
+    opened = clock.now()
+    for i, (off, text) in enumerate(lines):
         when = start + timedelta(seconds=off)
+        if skip_lines is not None:
+            if i < skip_lines:
+                continue
+        elif skip_past and when <= opened:
+            continue
         now = clock.now()
         if when <= now:
-            if skip_past:
-                continue
             if not _fast():
                 time.sleep(0.012)
+        elif keys is not None and off <= key_until:
+            key = keys.wait((when - now).total_seconds())
+            if key:
+                return key, i
         elif not _fast():
             time.sleep((when - now).total_seconds())
         print(text, flush=True)
+    return None, len(lines)
 
 
 def _check_password(store: Store, kind: str, user: str, pw: str) -> bool:
@@ -168,32 +247,89 @@ def open_console(store: Store, kind: str, via_sol: bool = False) -> int:
 
 
 def _open(store: Store, kind: str, via_sol: bool) -> int:
-    with session(store, "lab", f"lab console {kind}") as s:
+    if kind == "host":
+        return _open_host(store)
+    with session(store, "lab", "lab console bmc") as s:
         node = s.node
-        if kind == "bmc":
-            booted = node.manager.booted_at or s.now
-            start = booted - timedelta(seconds=BMC_REBOOT_S)
-            lines = transcripts.bmc_boot_lines(node)
-            stalled = False
-        else:
-            if node.system.power_state is not PowerState.ON or node.system.power_on_at is None:
-                print("[lab] the host is powered off, nothing on its console.")
-                print("[lab] power it on with `ipmitool chassis power on` or `lab power on`.")
-                return 0
-            start = node.system.power_on_at
-            lines, stalled = transcripts.host_boot_lines(node)
+        booted = node.manager.booted_at or s.now
+        start = booted - timedelta(seconds=BMC_REBOOT_S)
+        lines = transcripts.bmc_boot_lines(node)
         seen = node.sim.console_seen.get(kind) == start
         node.sim.console_seen[kind] = start
-
     _play(lines, start, skip_past=seen)
-
-    if stalled:
-        print("\n[lab] no more output from the host. Ctrl+C to disconnect.", flush=True)
-        while not _fast():
-            time.sleep(1)
-        return 0
-
-    hostname = BMC_HOSTNAME if kind == "bmc" else HOST_HOSTNAME
-    if not os.environ.get("TRIAGELAB_AUTOLOGIN") and not _login(store, kind, hostname):
+    if not os.environ.get("TRIAGELAB_AUTOLOGIN") and not _login(store, kind, BMC_HOSTNAME):
         return 1
     return run_shell(store, kind)
+
+
+def _hotkey(store: Store, key: str, start: datetime) -> None:
+    with session(store, "lab", f"POST hotkey {key}") as s:
+        sysm = s.node.system
+        if sysm.power_on_at != start or (s.now - start).total_seconds() >= FW_STOP_S:
+            return  # too late, the boot manager already moved on
+        if key == "pxe":
+            fw = sysm.firmware
+            pxe = [o.num for o in fw.boot_options if o.kind == "pxe"]
+            actions.fw_boot(s.tx, s.node, s.now, pxe + [n for n in fw.boot_order if n not in pxe])
+        else:
+            actions.fw_enter(s.node, s.now, key)
+    label = {"setup": "Setup", "bootmgr": "Boot Manager", "pxe": "Network Boot"}[key]
+    print(f"\n[{label} selected]", flush=True)
+
+
+def _open_host(store: Store) -> int:
+    resume: int | None = None
+    with KeyWatch() as keys:
+        while True:
+            with session(store, "lab", "lab console host") as s:
+                node = s.node
+                sysm = node.system
+                if sysm.power_state is not PowerState.ON or sysm.power_on_at is None:
+                    print("[lab] the host is powered off, nothing on its console.")
+                    print("[lab] power it on with `ipmitool chassis power on` or `lab power on`.")
+                    return 0
+                start = sysm.power_on_at
+                lines, end = transcripts.host_boot_lines(node)
+                seen = node.sim.console_seen.get("host") == start
+                node.sim.console_seen["host"] = start
+                can_key = sysm.fw_stop is None and (s.now - start).total_seconds() < FW_STOP_S
+
+            key, done = _play(
+                lines,
+                start,
+                skip_past=seen,
+                keys=keys if can_key else None,
+                key_until=FW_STOP_S,
+                skip_lines=resume,
+            )
+            resume = None
+            if key:
+                _hotkey(store, key, start)
+                resume = done  # the POST lines before the key press come out the same
+                continue
+
+            if end == "stalled":
+                print("\n[lab] no more output from the host. Ctrl+C to disconnect.", flush=True)
+                while not _fast():
+                    time.sleep(1)
+                return 0
+            if end == "login":
+                keys.__exit__()
+                if not os.environ.get("TRIAGELAB_AUTOLOGIN") and not _login(
+                    store, "host", HOST_HOSTNAME
+                ):
+                    return 1
+                return run_shell(store, "host")
+
+            keys.__exit__()  # menus read whole lines
+            result = firmware.run(store, end)
+            if result == "detach":
+                print("\n[lab] console disconnected, the host stays where it is")
+                return 0
+            if result == "off":
+                print("[lab] host powered off")
+                return 0
+            if result == "gone":
+                print("\n[lab] the host was reset or powered off from somewhere else")
+            # os / reset / gone: go round again and play what comes next
+            keys.__enter__()

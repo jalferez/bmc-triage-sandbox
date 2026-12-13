@@ -34,10 +34,13 @@ def initialize(store: Store, baseline: NodeState | None = None) -> NodeState:
     node.manager.booted_at = bmc_at
     node.system.power_on_at = boot_at
     node.system.host_boot_at = boot_at + timedelta(seconds=OS_BOOT_OFFSET_S)
+    node.system.boot_entry = 0
+    node.system.boot_attempts = [0]
     node.sim_last_tick = now
     # start with every sensor's current status so the first tick doesn't log anything
     view = derive(node, now)
     node.sim.sensor_status = {sid: r.status for sid, r in view.readings.items()}
+    node.sim.leak_state = dict(view.leaks)
 
     with store.transaction() as tx:
         tx.wipe()

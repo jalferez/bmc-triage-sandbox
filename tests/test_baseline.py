@@ -7,7 +7,9 @@ def test_baseline_validates_and_is_healthy():
     assert node.system.power_state is PowerState.ON
     assert node.faults == []
     assert len(node.system.dimms) == 8
-    assert len(node.chassis.fans) == 6
+    assert node.chassis.cooling.type == "Direct liquid cooling"
+    assert len(node.chassis.cooling.leak_sensors) == 6
+    assert 20 <= len(node.chassis.sensors) <= 40
 
 
 def test_sensor_ids_and_numbers_are_unique():
@@ -20,8 +22,9 @@ def test_sensor_ids_and_numbers_are_unique():
 
 def test_cross_references_resolve():
     node = load_baseline()
-    for fan in node.chassis.fans:
-        assert node.sensor(fan.sensor).entity == fan.id
+    parts = {p.id for p in node.chassis.cooling.parts} | {"TRAY"}
+    for ls in node.chassis.cooling.leak_sensors:
+        assert ls.watches in parts
     for psu in node.chassis.psus:
         for sid in psu.sensors:
             assert node.sensor(sid).entity == psu.id

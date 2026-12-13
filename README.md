@@ -2,8 +2,8 @@
 
 A practice lab for troubleshooting servers and BMCs without needing real hardware.
 
-It simulates a compute node (BMC, sensors, fans, PSUs, I2C buses, PCIe devices, logs)
-in Python. You break something on purpose, then track it down the same way you would
+It simulates a liquid-cooled compute node (BMC, sensors, coolant loop, leak
+detection, PSUs, I2C buses, PCIe devices, UEFI firmware, logs) in Python. You break something on purpose, then track it down the same way you would
 on a real box: Redfish calls, `ipmitool`, `lspci`, `i2cdetect`, `dmesg`. Everything
 reads from the same state, so the API and the CLI tools always agree with each other.
 
@@ -14,7 +14,14 @@ to practice it too.
 
 Work in progress. What works right now:
 
-- a simulated node with a BMC, sensors, fans, PSUs, I2C buses, PCIe devices and logs
+- a simulated node with a BMC, 40 analog sensors plus discrete ones, PSUs,
+  I2C buses, PCIe devices and logs
+- direct liquid cooling instead of fans: cold plates, a manifold, rear quick
+  disconnects, a coolant loop monitor (flow, pressure, temps) and six leak
+  sensors. The BMC powers the host off if a leak stays wet
+- host UEFI firmware: F2 Setup, F11 Boot Manager, F12 network boot, and a UEFI
+  shell (map, devtree, dh, pci, smbiosview, bcfg, dmpstore, .nsh scripts, .efi
+  programs). `efibootmgr` on the host edits the same boot options
 - serial consoles for the BMC and the host, with boot output and a login prompt
 - BMC shell: `ipmitool`, `i2cdetect`, `i2cget`, `i2cset`, `i2cdump`, `journalctl`, `reboot`
 - host shell: `lspci`, `dmesg`, `ipmitool` (in-band), `i2cdetect`/`i2cdump` on the
@@ -23,19 +30,21 @@ Work in progress. What works right now:
   lan, user, channel, session, sol, event, pef, dcmi, raw, i2c, exec, shell.
   `-I lanplus -H ... -U ... -P ...` checks the BMC IP and user table
 - six BMC I2C buses plus the host SMBus, with chips you can actually read: temp
-  sensors, a voltage monitor, PMBus PSUs and CPU regulators, a fan controller,
-  an RTC, FRU EEPROMs (real IPMI FRU format) and DIMM SPD
+  sensors, a voltage monitor, PMBus PSUs and CPU regulators, the coolant loop
+  monitor, the leak detection controller, an RTC, FRU EEPROMs (real IPMI FRU
+  format) and DIMM SPD
 - simulation: sensors move over time, threshold events land in the SEL, the
   host goes through POST and boot, the BMC daemons log to their journal
-- four fault types: degraded PCIe link, dead I2C device, failed fan, DIMM that
-  fails memory training
+- six fault types: degraded PCIe link, dead I2C device, restricted coolant
+  flow, coolant leak, faulty leak sensor cable, DIMM that fails memory training
 
 Coming next:
 
 - Redfish style REST API (FastAPI)
 - guided scenarios with a brief, hints and grading
 
-Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md)
+Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md).
+Learning the firmware side: [docs/UEFI.md](docs/UEFI.md).
 
 ## Setup (Linux or WSL)
 
@@ -57,7 +66,7 @@ On a fresh Ubuntu/WSL install you might need `sudo apt install python3-venv` fir
 lab init                 # create a healthy node
 lab status               # summary
 lab console bmc          # BMC serial console (login: admin / sandbox)
-lab console host         # host serial console (same login)
+lab console host         # host serial console (same login), F2/F11 during POST
 lab reset -y             # put everything back to healthy
 ```
 
@@ -79,6 +88,7 @@ i2cget -y -f 3 0x48 0x00
 i2cdump -y -f 6 0x50        # mainboard FRU EEPROM
 ipmitool fru print 0
 ipmitool power status
+ipmitool sdr type "Cooling Device"   # coolant loop and leak sensors
 journalctl -p err
 reboot
 ```
@@ -89,6 +99,8 @@ Inside the host:
 lspci -tv
 lspci -vv -s 3b:00.0
 dmesg -T --level=err,warn
+efibootmgr -v
+systemctl reboot --firmware-setup    # next boot stops in Setup
 ipmitool sel list
 reboot
 ```
@@ -100,7 +112,7 @@ lab power off|on|force-off|restart|cycle
 lab bmc reset
 lab hw parts             # what you can reseat/replace
 lab hw reseat SLOT2
-lab hw replace FAN2
+lab hw reseat REAR_QD
 ```
 
 Until the scenarios are done you can break things by hand. These are dev
@@ -108,7 +120,8 @@ commands and they show the answers:
 
 ```bash
 lab fault types
-lab fault inject fan_failure FAN2
+lab fault inject coolant_flow_low REAR_QD
+lab fault inject coolant_leak CPU0_PLATE
 lab fault inject pcie_link_degrade SLOT2 -p width=8
 lab fault inject i2c_device_dead 3:0x48
 lab fault inject dimm_training_failure DIMM_B2   # shows up on the next boot
@@ -122,7 +135,7 @@ The node is stored in `~/.local/share/triagelab/node.db`. Use `--db PATH` or set
 ## How time works
 
 Nothing runs in the background. Each command replays the time since the last
-command, so if a fan died 10 minutes ago, the next command sees the CPUs at
+command, so if coolant flow dropped 10 minutes ago, the next command sees the CPUs at
 10 minutes of heating, plus every SEL/dmesg entry that would have been logged
 along the way.
 
@@ -131,10 +144,10 @@ along the way.
 ```
 src/triagelab/core/   models, storage, sim, faults, actions, boot logs
 src/triagelab/cli/    the lab command
-src/triagelab/console/ serial consoles, boot output, login, shells
+src/triagelab/console/ serial consoles, boot output, login, shells, Setup, UEFI shell
 src/triagelab/tools/  mock ipmitool, i2c tools, lspci, dmesg, journalctl
 src/triagelab/data/   baseline node definition (yaml)
-docs/                 command reference, POST codes
+docs/                 command reference, UEFI guide, POST codes
 tests/
 ```
 

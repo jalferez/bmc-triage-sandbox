@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from triagelab.core import bootlog
+from triagelab.core import bootlog, uefi
 from triagelab.core.bootlog import journal
-from triagelab.core.derive import BMC_REBOOT_S, derive
+from triagelab.core.derive import BMC_REBOOT_S, FW_STOP_S, derive
 from triagelab.core.models import (
+    BootOption,
     BootProgress,
     LogEntry,
     LogName,
@@ -56,11 +57,112 @@ def _require_bmc(node: NodeState, now: datetime) -> None:
 # power
 
 
-def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
+# firmware boot flow
+
+
+def walk_boot_options(
+    node: NodeState, order: list[int]
+) -> tuple[str | None, int | None, list[int]]:
+    """Try boot options in order like the boot manager would.
+
+    Returns (fw_stop, entry, tried). fw_stop is None when an OS loader starts,
+    "shell" for the UEFI shell, "noboot" when nothing worked.
+    """
+    fw = node.system.firmware
+    tried: list[int] = []
+    for num in order:
+        opt = fw.option(num)
+        if opt is None or not opt.active:
+            continue
+        if opt.kind == "pxe" and not fw.pxe_enabled:
+            continue
+        tried.append(num)
+        if opt.kind in ("os", "usb") and loader_present(node, opt):
+            return None, num, tried
+        if opt.kind == "shell":
+            return "shell", num, tried
+        # pxe: no DHCP server in the sandbox; the tools stick has no boot loader on it
+    return "noboot", None, tried
+
+
+def loader_present(node: NodeState, opt: BootOption) -> bool:
+    fs = uefi.FS_DEVICE.get(opt.device)
+    path = opt.file or "\\EFI\\BOOT\\BOOTX64.EFI"  # removable media default
+    return fs is not None and uefi.file_exists(node, fs, path)
+
+
+def _plan_boot(node: NodeState) -> None:
     s = node.system
+    fw = s.firmware
+    s.os_delay_s = 0.0
     s.current_boot_device = s.boot_override if s.boot_override != "none" else "disk"
+    override = s.boot_override
     if not s.boot_override_persistent:
         s.boot_override = "none"
+    if override == "bios" or fw.setup_on_next_boot:
+        fw.setup_on_next_boot = False
+        s.fw_stop, s.boot_entry, s.boot_attempts = "setup", None, []
+        return
+    order = list(fw.boot_order)
+    if fw.boot_next is not None:
+        order = [fw.boot_next] + [n for n in order if n != fw.boot_next]
+        fw.boot_next = None
+    if override == "pxe":
+        pxe = [o.num for o in fw.boot_options if o.kind == "pxe"]
+        order = pxe + [n for n in order if n not in pxe]
+    elif override == "disk":
+        os_ = [o.num for o in fw.boot_options if o.kind == "os"]
+        order = os_ + [n for n in order if n not in os_]
+    s.fw_stop, s.boot_entry, s.boot_attempts = walk_boot_options(node, order)
+
+
+def fw_enter(node: NodeState, now: datetime, where: str) -> None:
+    """A key was pressed during POST: stop in Setup or the Boot Manager."""
+    s = node.system
+    s.fw_stop = where
+    s.boot_entry = None
+    s.boot_attempts = []
+    s.os_delay_s = 0.0
+
+
+def fw_boot(
+    tx: Tx, node: NodeState, now: datetime, order: list[int]
+) -> tuple[str | None, list[int]]:
+    """Leave the firmware screens and boot the first option in `order` that works.
+
+    Returns (fw_stop, tried): None means the OS loader started.
+    """
+    s = node.system
+    stop, entry, tried = walk_boot_options(node, order)
+    s.boot_attempts = tried
+    if stop == "noboot":
+        return stop, tried
+    if stop is None:
+        fw_start_os(tx, node, now, entry)
+    else:
+        s.boot_entry = entry
+        s.fw_stop = stop
+    return stop, tried
+
+
+def fw_start_os(tx: Tx, node: NodeState, now: datetime, entry: int | None = None) -> None:
+    """An OS loader was started from the firmware (boot option, or run from the shell)."""
+    s = node.system
+    assert s.power_on_at is not None
+    s.fw_stop = None
+    s.boot_entry = entry
+    s.os_delay_s = max(0.0, (now - s.power_on_at).total_seconds() - FW_STOP_S)
+    what = f"Boot{entry:04X}" if entry is not None else "a loader started from the UEFI shell"
+    tx.append_log(journal(now, "sbx-powerctl", 330, f"host left firmware, booting {what}"))
+
+
+def leak_power_off(tx: Tx, node: NodeState, now: datetime, wet: list[str]) -> None:
+    _power_off(tx, node, now, f"power off by leak response ({', '.join(wet)})", Severity.CRITICAL)
+
+
+def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
+    s = node.system
+    _plan_boot(node)
     s.power_state = PowerState.ON
     s.power_on_at = now
     s.host_boot_at = None
@@ -72,17 +174,22 @@ def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
         tx.append_log(e)
 
 
-def _power_off(tx: Tx, node: NodeState, now: datetime) -> None:
+def _power_off(
+    tx: Tx, node: NodeState, now: datetime, why: str = "power off", sev: Severity = Severity.OK
+) -> None:
     s = node.system
     s.power_state = PowerState.OFF
     s.power_on_at = None
     s.host_boot_at = None
+    s.fw_stop = None
+    s.os_delay_s = 0.0
     s.boot_progress = BootProgress.NONE
     s.post_code = 0x00
     _sel(
         tx,
         now,
-        "Power Unit: power off",
+        f"Power Unit: {why}",
+        sev,
         sensor="Host Power",
         sensor_type="Power Unit",
         direction="Asserted",
@@ -96,6 +203,12 @@ def reset_system(tx: Tx, node: NodeState, now: datetime, reset_type: ResetType |
     tx.append_log(journal(now, "sbx-powerctl", 330, f"host power request: {rt.value}"))
     on = node.system.power_state is PowerState.ON
 
+    if rt in (ResetType.ON, ResetType.POWER_CYCLE, ResetType.FORCE_RESTART):
+        v = derive(node, now)
+        if v.leak_wet and node.chassis.cooling.leak_response == "power-off":
+            raise ActionError(
+                f"power on blocked by the leak response, still wet: {', '.join(v.leak_wet)}"
+            )
     if rt is ResetType.ON:
         if on:
             raise ActionError("host is already powered on")
@@ -173,8 +286,8 @@ def hw_targets(node: NodeState) -> dict[str, bool]:
             out[d.slot] = False
     for d in node.system.dimms:
         out[d.slot] = False
-    for f in node.chassis.fans:
-        out[f.id] = f.hotswap
+    for part in node.chassis.cooling.parts:
+        out[part.id] = part.hotswap
     for p in node.chassis.psus:
         out[p.id] = p.hotswap
     for bus in node.i2c.buses:
@@ -201,16 +314,7 @@ def hw(tx: Tx, node: NodeState, now: datetime, action: HwAction | str, target: s
             f.resolved = True
             f.resolved_at = now
 
-    if target.startswith("FAN"):
-        _sel(
-            tx,
-            now,
-            f"{target}: device inserted",
-            sensor=target,
-            sensor_type="Fan",
-            direction="Asserted",
-        )
-    elif target.startswith("PSU"):
+    if target.startswith("PSU"):
         _sel(
             tx,
             now,

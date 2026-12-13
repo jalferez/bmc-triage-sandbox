@@ -10,7 +10,8 @@ from __future__ import annotations
 from datetime import timedelta
 
 from triagelab.core import bootlog
-from triagelab.core.derive import BMC_REBOOT_S, OS_BOOT_OFFSET_S, derive
+from triagelab.core.actions import loader_present
+from triagelab.core.derive import BMC_REBOOT_S, FW_STOP_S, OS_BOOT_OFFSET_S, derive
 from triagelab.core.faults import parse_i2c_target
 from triagelab.core.models import NodeState
 
@@ -22,11 +23,14 @@ KERNEL_START_S = 3.2
 
 # i2c driver name per device model, and what it prints when it binds
 _I2C_DRIVERS = {
-    "SBX-VMON8": ("sbx-vmon", "voltage monitor, 8 channels"),
+    "SBX-VMON12": ("sbx-vmon", "voltage monitor, 12 channels"),
     "SBX-PS1200-PMBUS": ("sbx-pmbus", "PMBus PSU, SBX-PS1200"),
     "SBX-TMP-A": ("sbx-tmp", "temperature sensor"),
     "SBX-EE256": ("at24", "256 byte EEPROM, read-only"),
-    "SBX-FANCTL6": ("sbx-fanctl", "fan controller, 6 channels"),
+    "SBX-LEAK6": ("sbx-leak", "leak detection controller, 6 rope inputs"),
+    "SBX-CLM": ("sbx-clm", "coolant loop monitor (flow, pressure, temperature)"),
+    "SBX-VR12-PMBUS": ("sbx-pmbus", "PMBus CPU voltage regulator"),
+    "SBX-RTC": ("rtc-sbx", "real-time clock"),
 }
 
 
@@ -92,7 +96,8 @@ def bmc_boot_lines(node: NodeState) -> list[Line]:
         "Network Configuration",
         "BMC State Manager",
         "Sensor Monitor",
-        "Fan Control",
+        "Cooling Manager",
+        "Leak Detection",
         "Host Power Control",
         "SEL Logger",
         "IPMI Daemon",
@@ -120,17 +125,75 @@ def bmc_shutdown_lines() -> list[str]:
         "[  OK  ] Stopped Redfish Service.",
         "[  OK  ] Stopped IPMI Daemon.",
         "[  OK  ] Stopped Sensor Monitor.",
-        "[  OK  ] Stopped Fan Control.",
+        "[  OK  ] Stopped Cooling Manager.",
         "[  OK  ] Reached target Reboot.",
         "reboot: Restarting system",
     ]
 
 
-def host_boot_lines(node: NodeState) -> tuple[list[Line], bool]:
-    """Returns (lines, stalled). Needs the host powered on."""
+POST_KEYS_LINE = "Press <F2> or <DEL> for Setup, <F11> for Boot Manager, <F12> for Network Boot"
+
+
+def attempt_lines(node: NodeState, num: int) -> list[str]:
+    """What the boot manager prints when it tries one boot option."""
+    opt = node.system.firmware.option(num)
+    if opt is None:
+        return [f"Boot{num:04X} not found"]
+    if opt.kind == "pxe":
+        ver = "IPv6" if "v6" in opt.desc else "IPv4"
+        return [
+            f">>Start PXE over {ver} on NX-100 Port 0.",
+            "  Station IP address is 0.0.0.0",
+            "  PXE-E16: No valid offer received.",
+            f"Boot Failed: {opt.desc}",
+        ]
+    if opt.kind == "shell":
+        return [f"Booting `{opt.desc}'"]
+    if opt.kind == "usb":
+        if loader_present(node, opt):
+            return [f"Booting `{opt.desc}'"]
+        return [f"Boot Failed: {opt.desc} (no \\EFI\\BOOT\\BOOTX64.EFI on the media)"]
+    if loader_present(node, opt):
+        return [f"Booting `{opt.desc}'"]
+    return [f"Boot Failed: {opt.desc} ({opt.file} not found)"]
+
+
+def os_lines(node: NodeState, start_s: float) -> list[Line]:
+    """Boot loader + kernel + userspace, starting `start_s` seconds after power on."""
     s = node.system
     assert s.power_on_at is not None
-    final = derive(node, s.power_on_at + timedelta(seconds=40))
+    boot_at = s.power_on_at + timedelta(seconds=start_s + (OS_BOOT_OFFSET_S - FW_STOP_S))
+    final = derive(node, boot_at + timedelta(seconds=12))
+    out: list[Line] = [
+        (start_s + 0.3, "Loading Linux 6.8.0-sbx ..."),
+        (start_s + 0.9, "Loading initial ramdisk ..."),
+        (start_s + 1.4, ""),
+    ]
+    k0 = start_s + (OS_BOOT_OFFSET_S - FW_STOP_S)
+    for e in bootlog.os_boot_dmesg(final.node, boot_at):
+        off = (e.ts - s.power_on_at).total_seconds()
+        out.append((off, f"[{off - k0:12.6f}] {e.message}"))
+    end = k0 + 12.0
+    out += [
+        (end - 3.0, ""),
+        (end - 3.0, "[  OK  ] Started SSH server."),
+        (end - 2.0, "[  OK  ] Reached target Multi-User System."),
+        (end, ""),
+        (end, f"{s.os_name} {HOST_HOSTNAME} ttyS0"),
+        (end, ""),
+    ]
+    return out
+
+
+def host_boot_lines(node: NodeState) -> tuple[list[Line], str]:
+    """Returns (lines, where it ends up). Needs the host powered on.
+
+    where: "login" (OS up), "stalled" (POST hung), or the firmware screen it
+    stops in: "setup", "bootmgr", "shell", "noboot".
+    """
+    s = node.system
+    assert s.power_on_at is not None
+    final = derive(node, s.power_on_at + timedelta(seconds=FW_STOP_S - 1))
     stalled = final.post_stalled
     bad_dimms = {f.target for f in node.active_faults("dimm_training_failure")}
 
@@ -139,6 +202,8 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], bool]:
         (0.2, f"{s.bios_version}"),
         (0.3, f"{s.model}   Serial: {s.serial}"),
         (0.4, ""),
+        (0.6, POST_KEYS_LINE),
+        (0.7, ""),
     ]
     for i, c in enumerate(s.cpus):
         out.append((1.0 + i * 0.4, f"{c.id}: {c.model}"))
@@ -157,7 +222,7 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], bool]:
             (t + 1.0, f"!! Memory training failed. POST code {final.post_code:#04x}"),
             (t + 1.1, "!! System halted."),
         ]
-        return out, True
+        return out, "stalled"
 
     total = sum(d.size_gb for d in s.dimms if d.present)
     out.append((11.5, f"Total memory: {total} GB"))
@@ -170,36 +235,33 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], bool]:
             name = d.name.removeprefix("Sandbox ")
             gen = {2.5: 1, 5.0: 2, 8.0: 3, 16.0: 4, 32.0: 5}.get(d.link.sta_speed_gts, "?")
             out.append((t, f"  {d.slot:<6} {name:<38} Gen{gen} x{d.link.sta_width}"))
-    out.append((16.5, ""))
-    dev = s.current_boot_device
-    if dev == "pxe":
-        out += [
-            (16.6, "Booting from network (PXE) on NX-100 port 0 ..."),
-            (16.7, "  DHCP ...... no offer received"),
-            (16.8, "  PXE boot failed, falling back to the next boot device"),
-        ]
-    elif dev in ("cdrom", "floppy"):
-        out.append((16.7, f"Booting from {dev.upper()} ... no bootable media, trying next device"))
-    elif dev == "bios":
-        out.append((16.7, "Boot override: BIOS Setup requested (no keyboard), continuing boot"))
-    elif dev in ("safe", "diag"):
-        out.append((16.7, f"Boot override: {dev} mode requested, not supported on this board"))
-    out.append((17.0, "Booting from NVMe0 ..."))
-    out.append((OS_BOOT_OFFSET_S - 0.2, ""))
+    out.append((FW_STOP_S - 0.2, ""))
 
-    for e in bootlog.os_boot_dmesg(final.node, s.power_on_at + timedelta(seconds=OS_BOOT_OFFSET_S)):
-        off = (e.ts - s.power_on_at).total_seconds()
-        kt = off - OS_BOOT_OFFSET_S
-        out.append((off, f"[{kt:12.6f}] {e.message}"))
-    out += [
-        (27.0, ""),
-        (27.0, "[  OK  ] Started SSH server."),
-        (28.0, "[  OK  ] Reached target Multi-User System."),
-        (30.0, ""),
-        (30.0, f"{s.os_name} {HOST_HOSTNAME} ttyS0"),
-        (30.0, ""),
-    ]
-    return out, False
+    t = FW_STOP_S
+    if s.fw_stop in ("setup", "bootmgr") and not s.boot_attempts:
+        label = "Setup" if s.fw_stop == "setup" else "Boot Manager"
+        out.append((t, f"Entering {label} ..."))
+        return out, s.fw_stop
+    dev = s.current_boot_device
+    if dev in ("cdrom", "floppy"):
+        out.append((t, f"Boot override {dev.upper()}: no such device, using BootOrder"))
+    elif dev in ("safe", "diag"):
+        out.append((t, f"Boot override: {dev} mode requested, not supported on this board"))
+    for num in s.boot_attempts:
+        for line in attempt_lines(node, num):
+            t += 0.15
+            out.append((t, line))
+    if s.fw_stop == "noboot":
+        out += [
+            (t + 0.3, ""),
+            (t + 0.3, "No bootable option or device was found."),
+            (t + 0.4, "Press any key to enter Setup."),
+        ]
+        return out, "noboot"
+    if s.fw_stop == "shell":
+        return out, "shell"
+    out += os_lines(node, FW_STOP_S + s.os_delay_s)
+    return out, "login"
 
 
 def host_shutdown_lines(reboot: bool) -> list[str]:

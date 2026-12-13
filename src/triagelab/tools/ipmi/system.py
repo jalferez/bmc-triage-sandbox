@@ -211,7 +211,10 @@ def power_cmd(c: Cmd, sub: str) -> list[str]:
 
 def chassis_status(c: Cmd) -> list[str]:
     v = c.view
-    fan_fault = any(v.reading(f.sensor).status not in ("ok", "ns") for f in v.node.chassis.fans)
+    cooling_ids = ("coolant_flow", "coolant_p_in", "coolant_p_out", "coolant_out_temp")
+    fan_fault = bool(v.leak_wet) or any(
+        v.reading(sid).status not in ("ok", "ns") for sid in cooling_ids
+    )
     on = v.node.system.power_state is PowerState.ON
     intrusion = "inactive" if v.node.chassis.intrusion == "Normal" else "active"
     return [

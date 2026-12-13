@@ -30,6 +30,9 @@ TOOLS = {
         "reboot": lambda env, args: hosttools.host_power(env, args, reboot=True),
         "poweroff": lambda env, args: hosttools.host_power(env, args, reboot=False),
         "shutdown": hosttools.shutdown,
+        "systemctl": hosttools.systemctl,
+        "efibootmgr": hosttools.efibootmgr,
+        "lsblk": hosttools.lsblk,
     },
 }
 
@@ -51,8 +54,8 @@ def run(ctx: str, tool: str, args: list[str], store: Store | None = None) -> int
     except Disconnected as e:
         print(f"Connection to {e.hostname} closed by remote host.", flush=True)
         return DISCONNECT
-    except StoreNotInitialized:
-        print("lab: no sandbox node, run `lab init`", file=sys.stderr)
+    except StoreNotInitialized as e:
+        print(f"lab: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

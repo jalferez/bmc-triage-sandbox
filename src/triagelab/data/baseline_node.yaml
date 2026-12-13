@@ -35,157 +35,150 @@ manager:
 
 chassis:
   id: chassis1
-  model: Sandbox 1U Chassis
+  model: Sandbox 1U Liquid-Cooled Chassis
   intrusion: Normal
-  fans:
-    - {id: FAN1, name: System Fan 1, sensor: fan1_tach}
-    - {id: FAN2, name: System Fan 2, sensor: fan2_tach}
-    - {id: FAN3, name: System Fan 3, sensor: fan3_tach}
-    - {id: FAN4, name: System Fan 4, sensor: fan4_tach}
-    - {id: FAN5, name: System Fan 5, sensor: fan5_tach}
-    - {id: FAN6, name: System Fan 6, sensor: fan6_tach}
+  # No fans. Cold plates on both CPUs and on the VR/memory area, fed by a
+  # manifold that connects to the rack loop through the rear quick disconnects.
+  cooling:
+    type: Direct liquid cooling
+    leak_response: power-off
+    leak_delay_s: 20
+    parts:
+      - {id: CPU0_PLATE, name: CPU0 Cold Plate}
+      - {id: CPU1_PLATE, name: CPU1 Cold Plate}
+      - {id: VR_PLATE, name: VR and Memory Cold Plate}
+      - {id: MANIFOLD, name: Coolant Manifold}
+      - {id: REAR_QD, name: Rear Quick Disconnects}
+      - {id: LEAK_HARNESS, name: Leak Sensor Harness}
+    # rope sensors on the leak detection controller (i2c-5 0x2c)
+    leak_sensors:
+      - {channel: 0, name: Leak CPU0 Plate, number: 0xB0, watches: CPU0_PLATE}
+      - {channel: 1, name: Leak CPU1 Plate, number: 0xB1, watches: CPU1_PLATE}
+      - {channel: 2, name: Leak VR Plate, number: 0xB2, watches: VR_PLATE}
+      - {channel: 3, name: Leak Manifold, number: 0xB3, watches: MANIFOLD}
+      - {channel: 4, name: Leak Rear QD, number: 0xB4, watches: REAR_QD}
+      - {channel: 5, name: Leak Chassis Tray, number: 0xB5, watches: TRAY}
   psus:
     - {id: PSU1, name: Power Supply 1, model: SBX-PS1200, capacity_w: 1200,
-       sensors: [psu1_vin, psu1_pin]}
+       sensors: [psu1_vin, psu1_pin, psu1_iout, psu1_temp]}
     - {id: PSU2, name: Power Supply 2, model: SBX-PS1200, capacity_w: 1200,
-       sensors: [psu2_vin, psu2_pin]}
+       sensors: [psu2_vin, psu2_pin, psu2_iout, psu2_temp]}
   sensors:
     # --- temperatures
-    - id: inlet_temp
-      name: Inlet Temp
-      number: 0x01
-      kind: temperature
-      unit: C
-      base: 24.0
-      thresholds: {lower_c: 3.0, lower_nc: 8.0, upper_nc: 38.0, upper_c: 42.0, upper_nr: 45.0}
-      entity: SYSBOARD
-      source: {bus: 3, addr: 0x48, reg: 0x00}
-      standby: true
-    - id: outlet_temp
-      name: Outlet Temp
-      number: 0x02
-      kind: temperature
-      unit: C
-      base: 36.0
-      thresholds: {upper_nc: 60.0, upper_c: 65.0, upper_nr: 70.0}
-      entity: SYSBOARD
-      source: {bus: 3, addr: 0x49, reg: 0x00}
-      standby: true
-    - id: cpu0_temp
-      name: CPU0 Temp
-      number: 0x03
-      kind: temperature
-      unit: C
-      base: 52.0
-      thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}
-      entity: CPU0
-    - id: cpu1_temp
-      name: CPU1 Temp
-      number: 0x04
-      kind: temperature
-      unit: C
-      base: 50.0
-      thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}
-      entity: CPU1
-    - id: riser1_temp
-      name: Riser1 Temp
-      number: 0x05
-      kind: temperature
-      unit: C
-      base: 41.0
-      thresholds: {upper_nc: 70.0, upper_c: 80.0, upper_nr: 85.0}
-      entity: RISER1
-      source: {bus: 2, addr: 0x4a, reg: 0x00}
-    - id: cpu0_vr_temp
-      name: CPU0 VR Temp
-      number: 0x06
-      kind: temperature
-      unit: C
-      base: 48.0
-      thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}
-      entity: CPU0
-      source: {bus: 4, addr: 0x60, reg: 0x8d}
-    - id: cpu1_vr_temp
-      name: CPU1 VR Temp
-      number: 0x07
-      kind: temperature
-      unit: C
-      base: 46.0
-      thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}
-      entity: CPU1
-      source: {bus: 4, addr: 0x61, reg: 0x8d}
+    - {id: inlet_temp, name: Inlet Temp, number: 0x01, kind: temperature, unit: C, base: 24.0,
+       thresholds: {lower_c: 3.0, lower_nc: 8.0, upper_nc: 38.0, upper_c: 42.0, upper_nr: 45.0}, entity: SYSBOARD,
+       source: {bus: 3, addr: 0x48, reg: 0x00}, standby: true}
+    - {id: outlet_temp, name: Outlet Temp, number: 0x02, kind: temperature, unit: C, base: 30.0,
+       thresholds: {upper_nc: 50.0, upper_c: 55.0, upper_nr: 60.0}, entity: SYSBOARD,
+       source: {bus: 3, addr: 0x49, reg: 0x00}, standby: true}
+    - {id: cpu0_temp, name: CPU0 Temp, number: 0x03, kind: temperature, unit: C, base: 48.0,
+       thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}, entity: CPU0}
+    - {id: cpu1_temp, name: CPU1 Temp, number: 0x04, kind: temperature, unit: C, base: 46.0,
+       thresholds: {upper_nc: 85.0, upper_c: 95.0, upper_nr: 100.0}, entity: CPU1}
+    - {id: riser1_temp, name: Riser1 Temp, number: 0x05, kind: temperature, unit: C, base: 38.0,
+       thresholds: {upper_nc: 70.0, upper_c: 80.0, upper_nr: 85.0}, entity: RISER1,
+       source: {bus: 2, addr: 0x4a, reg: 0x00}}
+    - {id: cpu0_vr_temp, name: CPU0 VR Temp, number: 0x06, kind: temperature, unit: C, base: 44.0,
+       thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}, entity: CPU0,
+       source: {bus: 4, addr: 0x60, reg: 0x8d}}
+    - {id: cpu1_vr_temp, name: CPU1 VR Temp, number: 0x07, kind: temperature, unit: C, base: 43.0,
+       thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}, entity: CPU1,
+       source: {bus: 4, addr: 0x61, reg: 0x8d}}
+    - {id: dimm_a_temp, name: DIMM A Temp, number: 0x08, kind: temperature, unit: C, base: 38.0,
+       thresholds: {upper_nc: 80.0, upper_c: 85.0, upper_nr: 95.0}, entity: DIMM_A}
+    - {id: dimm_b_temp, name: DIMM B Temp, number: 0x09, kind: temperature, unit: C, base: 37.0,
+       thresholds: {upper_nc: 80.0, upper_c: 85.0, upper_nr: 95.0}, entity: DIMM_B}
+    - {id: chipset_temp, name: Chipset Temp, number: 0x0a, kind: temperature, unit: C, base: 44.0,
+       thresholds: {upper_nc: 90.0, upper_c: 95.0, upper_nr: 100.0}, entity: SYSBOARD}
+    - {id: nvme0_temp, name: NVMe0 Temp, number: 0x0b, kind: temperature, unit: C, base: 39.0,
+       thresholds: {upper_nc: 70.0, upper_c: 75.0, upper_nr: 80.0}, entity: SLOT1}
+    - {id: nic_temp, name: NIC Temp, number: 0x0c, kind: temperature, unit: C, base: 52.0,
+       thresholds: {upper_nc: 95.0, upper_c: 105.0, upper_nr: 110.0}, entity: SLOT2}
+    - {id: raid_temp, name: RAID Temp, number: 0x0d, kind: temperature, unit: C, base: 55.0,
+       thresholds: {upper_nc: 95.0, upper_c: 105.0, upper_nr: 110.0}, entity: SLOT3}
+    # coolant temps come from the coolant loop monitor on the manifold (i2c-5 0x3a)
+    - {id: coolant_in_temp, name: Coolant In Temp, number: 0x0e, kind: temperature, unit: C, base: 32.0,
+       thresholds: {lower_c: 12.0, lower_nc: 15.0, upper_nc: 42.0, upper_c: 45.0, upper_nr: 50.0}, entity: COOLING,
+       source: {bus: 5, addr: 0x3a, reg: 0x13}, standby: true}
+    - {id: coolant_out_temp, name: Coolant Out Temp, number: 0x0f, kind: temperature, unit: C, base: 41.0,
+       thresholds: {upper_nc: 55.0, upper_c: 60.0, upper_nr: 65.0}, entity: COOLING,
+       source: {bus: 5, addr: 0x3a, reg: 0x14}, standby: true}
     # --- voltages (board voltage monitor on bus 1, CPU regulators on bus 4)
-    - id: p12v
-      name: P12V
-      number: 0x10
-      kind: voltage
-      unit: V
-      base: 12.05
-      thresholds: {lower_c: 10.8, lower_nc: 11.4, upper_nc: 12.6, upper_c: 13.2}
-      entity: SYSBOARD
-      source: {bus: 1, addr: 0x40, reg: 0x02}
-    - id: p5v
-      name: P5V
-      number: 0x11
-      kind: voltage
-      unit: V
-      base: 5.02
-      thresholds: {lower_c: 4.5, lower_nc: 4.75, upper_nc: 5.25, upper_c: 5.5}
-      entity: SYSBOARD
-      source: {bus: 1, addr: 0x40, reg: 0x03}
-    - id: p3v3
-      name: P3V3
-      number: 0x12
-      kind: voltage
-      unit: V
-      base: 3.31
-      thresholds: {lower_c: 2.97, lower_nc: 3.13, upper_nc: 3.47, upper_c: 3.63}
-      entity: SYSBOARD
-      source: {bus: 1, addr: 0x40, reg: 0x04}
-    - id: cpu0_vcore
-      name: CPU0 Vcore
-      number: 0x13
-      kind: voltage
-      unit: V
-      base: 0.85
-      thresholds: {lower_c: 0.70, lower_nc: 0.75, upper_nc: 0.95, upper_c: 1.00}
-      entity: CPU0
-      source: {bus: 4, addr: 0x60, reg: 0x8b}
-    - id: cpu1_vcore
-      name: CPU1 Vcore
-      number: 0x14
-      kind: voltage
-      unit: V
-      base: 0.85
-      thresholds: {lower_c: 0.70, lower_nc: 0.75, upper_nc: 0.95, upper_c: 1.00}
-      entity: CPU1
-      source: {bus: 4, addr: 0x61, reg: 0x8b}
-    # --- fans (fan controller on bus 5)
-    - {id: fan1_tach, name: FAN1, number: 0x30, kind: fan, unit: RPM, base: 8400,
-       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN1, source: {bus: 5, addr: 0x2c, reg: 0x10}}
-    - {id: fan2_tach, name: FAN2, number: 0x31, kind: fan, unit: RPM, base: 8520,
-       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN2, source: {bus: 5, addr: 0x2c, reg: 0x11}}
-    - {id: fan3_tach, name: FAN3, number: 0x32, kind: fan, unit: RPM, base: 8340,
-       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN3, source: {bus: 5, addr: 0x2c, reg: 0x12}}
-    - {id: fan4_tach, name: FAN4, number: 0x33, kind: fan, unit: RPM, base: 8460,
-       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN4, source: {bus: 5, addr: 0x2c, reg: 0x13}}
-    - {id: fan5_tach, name: FAN5, number: 0x34, kind: fan, unit: RPM, base: 8400,
-       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN5, source: {bus: 5, addr: 0x2c, reg: 0x14}}
-    - {id: fan6_tach, name: FAN6, number: 0x35, kind: fan, unit: RPM, base: 8580,
-       thresholds: {lower_c: 1000, lower_nc: 1500}, entity: FAN6, source: {bus: 5, addr: 0x2c, reg: 0x15}}
-    # --- power supplies (PMBus on bus 1)
+    - {id: p12v, name: P12V, number: 0x10, kind: voltage, unit: V, base: 12.05,
+       thresholds: {lower_c: 10.8, lower_nc: 11.4, upper_nc: 12.6, upper_c: 13.2}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x02}}
+    - {id: p5v, name: P5V, number: 0x11, kind: voltage, unit: V, base: 5.02,
+       thresholds: {lower_c: 4.5, lower_nc: 4.75, upper_nc: 5.25, upper_c: 5.5}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x03}}
+    - {id: p3v3, name: P3V3, number: 0x12, kind: voltage, unit: V, base: 3.31,
+       thresholds: {lower_c: 2.97, lower_nc: 3.13, upper_nc: 3.47, upper_c: 3.63}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x04}}
+    - {id: cpu0_vcore, name: CPU0 Vcore, number: 0x13, kind: voltage, unit: V, base: 0.85,
+       thresholds: {lower_c: 0.7, lower_nc: 0.75, upper_nc: 0.95, upper_c: 1.0}, entity: CPU0,
+       source: {bus: 4, addr: 0x60, reg: 0x8b}}
+    - {id: cpu1_vcore, name: CPU1 Vcore, number: 0x14, kind: voltage, unit: V, base: 0.85,
+       thresholds: {lower_c: 0.7, lower_nc: 0.75, upper_nc: 0.95, upper_c: 1.0}, entity: CPU1,
+       source: {bus: 4, addr: 0x61, reg: 0x8b}}
+    - {id: p3v3_stby, name: P3V3 STBY, number: 0x15, kind: voltage, unit: V, base: 3.3,
+       thresholds: {lower_c: 2.97, lower_nc: 3.13, upper_nc: 3.47, upper_c: 3.63}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x05}, standby: true}
+    - {id: p1v8, name: P1V8, number: 0x16, kind: voltage, unit: V, base: 1.8,
+       thresholds: {lower_c: 1.62, lower_nc: 1.71, upper_nc: 1.89, upper_c: 1.98}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x06}}
+    - {id: p1v05, name: P1V05, number: 0x17, kind: voltage, unit: V, base: 1.05,
+       thresholds: {lower_c: 0.95, lower_nc: 1.0, upper_nc: 1.1, upper_c: 1.15}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x07}}
+    - {id: cpu0_vddq, name: CPU0 VDDQ, number: 0x18, kind: voltage, unit: V, base: 1.1,
+       thresholds: {lower_c: 0.99, lower_nc: 1.04, upper_nc: 1.16, upper_c: 1.21}, entity: DIMM_A,
+       source: {bus: 1, addr: 0x40, reg: 0x08}}
+    - {id: cpu1_vddq, name: CPU1 VDDQ, number: 0x19, kind: voltage, unit: V, base: 1.1,
+       thresholds: {lower_c: 0.99, lower_nc: 1.04, upper_nc: 1.16, upper_c: 1.21}, entity: DIMM_B,
+       source: {bus: 1, addr: 0x40, reg: 0x09}}
+    - {id: vbat, name: VBAT, number: 0x1a, kind: voltage, unit: V, base: 3.02,
+       thresholds: {lower_c: 2.6, lower_nc: 2.8}, entity: SYSBOARD,
+       source: {bus: 1, addr: 0x40, reg: 0x0a}, standby: true}
+    # --- coolant loop (coolant loop monitor, i2c-5 0x3a). Still reads with the host off.
+    - {id: coolant_flow, name: Coolant Flow, number: 0x30, kind: flow, unit: L/min, base: 1.6,
+       thresholds: {lower_c: 0.8, lower_nc: 1.3}, entity: COOLING,
+       source: {bus: 5, addr: 0x3a, reg: 0x10}, standby: true}
+    - {id: coolant_p_in, name: Coolant Press In, number: 0x31, kind: pressure, unit: kPa, base: 180.0,
+       thresholds: {lower_c: 100.0, lower_nc: 130.0, upper_nc: 240.0, upper_c: 260.0}, entity: COOLING,
+       source: {bus: 5, addr: 0x3a, reg: 0x11}, standby: true}
+    - {id: coolant_p_out, name: Coolant Press Out, number: 0x32, kind: pressure, unit: kPa, base: 150.0,
+       thresholds: {lower_c: 80.0, lower_nc: 110.0, upper_nc: 220.0, upper_c: 240.0}, entity: COOLING,
+       source: {bus: 5, addr: 0x3a, reg: 0x12}, standby: true}
+    # --- power (PMBus on bus 1, CPU power from the processors)
     - {id: psu1_vin, name: PSU1 Vin, number: 0x50, kind: voltage, unit: V, base: 230.0,
-       thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0},
-       entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x88}, standby: true}
+       thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0}, entity: PSU1,
+       source: {bus: 1, addr: 0x58, reg: 0x88}, standby: true}
     - {id: psu1_pin, name: PSU1 Pin, number: 0x51, kind: power, unit: W, base: 212.0,
-       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU1, source: {bus: 1, addr: 0x58, reg: 0x97},
-       standby: true}
+       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU1,
+       source: {bus: 1, addr: 0x58, reg: 0x97}, standby: true}
     - {id: psu2_vin, name: PSU2 Vin, number: 0x52, kind: voltage, unit: V, base: 231.0,
-       thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0},
-       entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x88}, standby: true}
+       thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0}, entity: PSU2,
+       source: {bus: 1, addr: 0x59, reg: 0x88}, standby: true}
     - {id: psu2_pin, name: PSU2 Pin, number: 0x53, kind: power, unit: W, base: 208.0,
-       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU2, source: {bus: 1, addr: 0x59, reg: 0x97},
-       standby: true}
+       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU2,
+       source: {bus: 1, addr: 0x59, reg: 0x97}, standby: true}
+    - {id: psu1_iout, name: PSU1 Iout, number: 0x54, kind: current, unit: A, base: 16.5,
+       thresholds: {upper_nc: 90.0, upper_c: 100.0}, entity: PSU1,
+       source: {bus: 1, addr: 0x58, reg: 0x8c}, standby: true}
+    - {id: psu2_iout, name: PSU2 Iout, number: 0x55, kind: current, unit: A, base: 16.2,
+       thresholds: {upper_nc: 90.0, upper_c: 100.0}, entity: PSU2,
+       source: {bus: 1, addr: 0x59, reg: 0x8c}, standby: true}
+    - {id: psu1_temp, name: PSU1 Temp, number: 0x56, kind: temperature, unit: C, base: 34.0,
+       thresholds: {upper_nc: 65.0, upper_c: 70.0, upper_nr: 75.0}, entity: PSU1,
+       source: {bus: 1, addr: 0x58, reg: 0x8d}, standby: true}
+    - {id: psu2_temp, name: PSU2 Temp, number: 0x57, kind: temperature, unit: C, base: 35.0,
+       thresholds: {upper_nc: 65.0, upper_c: 70.0, upper_nr: 75.0}, entity: PSU2,
+       source: {bus: 1, addr: 0x59, reg: 0x8d}, standby: true}
+    - {id: cpu0_power, name: CPU0 Power, number: 0x58, kind: power, unit: W, base: 145.0,
+       thresholds: {upper_nc: 270.0, upper_c: 290.0}, entity: CPU0}
+    - {id: cpu1_power, name: CPU1 Power, number: 0x59, kind: power, unit: W, base: 138.0,
+       thresholds: {upper_nc: 270.0, upper_c: 290.0}, entity: CPU1}
+    # sum of both PSU inputs
+    - {id: total_power, name: Total Power, number: 0x5a, kind: power, unit: W, base: 420.0,
+       thresholds: {upper_nc: 2000.0, upper_c: 2200.0}, entity: SYSBOARD, standby: true}
 
 i2c:
   buses:
@@ -205,7 +198,7 @@ i2c:
       name: bmc-i2c-1-power
       owner: bmc
       devices:
-        - {addr: 0x40, model: SBX-VMON8, role: voltage_monitor, fru: SYSBOARD}
+        - {addr: 0x40, model: SBX-VMON12, role: voltage_monitor, fru: SYSBOARD}
         - {addr: 0x50, model: SBX-EE256, role: fru_psu1, fru: PSU1}
         - {addr: 0x51, model: SBX-EE256, role: fru_psu2, fru: PSU2}
         - {addr: 0x58, model: SBX-PS1200-PMBUS, role: psu1, fru: PSU1}
@@ -231,10 +224,11 @@ i2c:
         - {addr: 0x60, model: SBX-VR12-PMBUS, role: cpu0_vr, fru: SYSBOARD}
         - {addr: 0x61, model: SBX-VR12-PMBUS, role: cpu1_vr, fru: SYSBOARD}
     - id: 5
-      name: bmc-i2c-5-fans
+      name: bmc-i2c-5-cooling
       owner: bmc
       devices:
-        - {addr: 0x2c, model: SBX-FANCTL6, role: fan_controller, fru: SYSBOARD, registers: {0x00: 0x5a}}
+        - {addr: 0x2c, model: SBX-LEAK6, role: leak_detect, fru: SYSBOARD}
+        - {addr: 0x3a, model: SBX-CLM, role: coolant_monitor, fru: MANIFOLD}
     - id: 6
       name: bmc-i2c-6-mainboard
       owner: bmc
@@ -254,6 +248,10 @@ pcie:
     - {bdf: "0000:02:00.0", name: Sandbox BMC Display Controller, kind: endpoint, parent: "0000:00:1c.0",
        vendor_id: 0xF1A0, device_id: 0x0201, class_code: 0x030000, driver: sbxvga,
        link: {cap_speed_gts: 2.5, cap_width: 1, sta_speed_gts: 2.5, sta_width: 1}}
+
+    # On-board USB controller (front USB port)
+    - {bdf: "0000:00:14.0", name: Sandbox USB 3.2 xHCI Controller, kind: endpoint, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0501, class_code: 0x0c0330, driver: xhci_hcd}
 
     # SLOT3: storage controller (Gen4 x8)
     - {bdf: "0000:17:00.0", name: Sandbox PCIe Root Port (Gen4 x8), kind: root_port, parent: "0000:00:00.0",

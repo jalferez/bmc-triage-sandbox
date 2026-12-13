@@ -6,8 +6,11 @@ the chip has one.
 
 Encodings (documented in docs/COMMANDS.md):
   SBX-TMP-A      reg 0x00 = temperature in whole degrees C
-  SBX-VMON8      reg 0x02-0x04 = volts * 20
-  SBX-FANCTL6    reg 0x10-0x15 = RPM / 60, reg 0x30-0x35 = PWM duty %
+  SBX-VMON12     reg 0x02-0x0a = volts * 20
+  SBX-LEAK6      reg 0x00 wet mask, 0x01 open mask, 0x02 channels, 0x03 enabled mask,
+                 0x04 response (1 = power off), 0x10-0x15 sense level per channel
+  SBX-CLM        reg 0x10 flow (L/min * 10), 0x11/0x12 pressure in/out (kPa),
+                 0x13/0x14 coolant temp in/out (C)
   PMBus devices  standard command codes, LINEAR11 / LINEAR16 words
   SBX-RTC        BCD clock registers 0x00-0x06
   SBX-EE256      FRU EEPROM in IPMI FRU format (write protected)
@@ -107,10 +110,12 @@ def _pmbus_words(view: View, bus: int, addr: int, dev: I2cDevice) -> dict[int, i
         vout = 12.05 if host_on else 12.0
         words[0x20] = VOUT_MODE_EXP & 0x1F
         words[0x88] = linear11(vin)
+        iout = _sensor_at(view, bus, addr, 0x8C)
+        temp = _sensor_at(view, bus, addr, 0x8D)
         words[0x89] = linear11(pin / vin if vin else 0.0)
         words[0x8B] = round(vout * 2**-VOUT_MODE_EXP)
-        words[0x8C] = linear11(pin * 0.94 / vout)
-        words[0x8D] = linear11(31.0 + pin / 40)
+        words[0x8C] = linear11(iout if iout is not None else 0.0)
+        words[0x8D] = linear11(temp if temp is not None else 0.0)
         words[0x96] = linear11(pin * 0.94)
         words[0x97] = linear11(pin)
     words[0x79] = 0x0000  # STATUS_WORD, all clear
@@ -142,11 +147,31 @@ def read(view: View, bus: int, addr: int, reg: int, word: bool = False) -> int:
         img = bytes(_bcd(x) for x in rtc) + bytes(256 - 7)
         return _from_image(img, reg, word)
 
+    if m == "SBX-LEAK6":
+        return _from_image(_leak_regs(view), reg, word)
+
     val = _live_byte(view, bus, addr, reg, dev)
     if word:
         hi = _live_byte(view, bus, addr, (reg + 1) & 0xFF, dev)
         return (hi << 8) | val
     return val
+
+
+def _leak_regs(view: View) -> bytes:
+    regs = bytearray(256)
+    cooling = view.node.chassis.cooling
+    for ls in cooling.leak_sensors:
+        st = view.leaks.get(ls.name, "dry")
+        bit = 1 << ls.channel
+        if st == "wet":
+            regs[0x00] |= bit
+        if st == "open":
+            regs[0x01] |= bit
+        regs[0x10 + ls.channel] = {"wet": 0x12, "open": 0xFF}.get(st, 0xF0)
+        regs[0x03] |= bit
+    regs[0x02] = len(cooling.leak_sensors)
+    regs[0x04] = 1 if cooling.leak_response == "power-off" else 0
+    return bytes(regs)
 
 
 def _from_image(img: bytes, reg: int, word: bool) -> int:
@@ -158,11 +183,6 @@ def _from_image(img: bytes, reg: int, word: bool) -> int:
 
 def _live_byte(view: View, bus: int, addr: int, reg: int, dev: I2cDevice) -> int:
     v = _sensor_at(view, bus, addr, reg)
-    host_on = view.node.system.power_state.value == "On"
-    if dev.model == "SBX-FANCTL6" and 0x30 <= reg <= 0x35:
-        if not host_on:
-            return 0
-        return 100 if view.fan_failsafe else 45
     if dev.model == "SBX-TMP-A":
         defaults = {0x01: 0x60, 0x02: 0x4B, 0x03: 0x50}
         if reg == 0x00 and v is not None:
@@ -174,8 +194,8 @@ def _live_byte(view: View, bus: int, addr: int, reg: int, dev: I2cDevice) -> int
             for s in view.node.chassis.sensors
             if s.source and (s.source.bus, s.source.addr, s.source.reg) == (bus, addr, reg)
         )
-        if kind is SensorKind.FAN:
-            return min(0xFF, int(round(v / 60)))
+        if kind is SensorKind.FLOW:
+            return min(0xFF, int(round(v * 10)))
         if kind is SensorKind.VOLTAGE:
             return min(0xFF, int(round(v * 20)))
         return min(0xFF, int(round(v)))

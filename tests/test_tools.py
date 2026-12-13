@@ -35,20 +35,21 @@ def test_sdr_and_sensor(sh):
     code, out = sh("bmc", "ipmitool sdr elist full")
     assert code == 0
     assert "Inlet Temp       | 01h | ok  |   7.1 | 24 degrees C" in out
-    assert len(out.strip().splitlines()) == 22
+    assert len(out.strip().splitlines()) == 40
+    assert "RPM" not in out  # no fans on this node
     _, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P sandbox sensor")
-    assert "FAN1" in out and "RPM" in out
-    _, out = sh("host", "ipmitool sdr type Fan")
-    assert out.count("RPM") == 6
+    assert "Coolant Flow" in out and "L/min" in out
+    _, out = sh("host", "ipmitool sdr type Cooling Device")
+    assert "Leak Chassis Tray" in out and "Coolant Press In" in out
 
 
-def test_sel_shows_fan_failure_and_clear(sh, node_store, clk):
-    inject(node_store, "fan_failure", "FAN2")
+def test_sel_shows_flow_loss_and_clear(sh, node_store, clk):
+    inject(node_store, "coolant_flow_low", "REAR_QD")
     clk.advance(30)
     _, out = sh("bmc", "ipmitool sel elist")
-    assert "Fan FAN2 | Lower Critical going low (reading 0 RPM) | Asserted" in out
+    assert "Cooling Device Coolant Flow | Lower Critical going low (reading" in out
     _, out = sh("bmc", "ipmitool sel list")
-    assert "Fan #0x31 | Lower Critical going low | Asserted" in out
+    assert "Cooling Device #0x30 | Lower Critical going low | Asserted" in out
     _, out = sh("bmc", "ipmitool chassis status")
     assert "Cooling/Fan Fault    : true" in out
     sh("bmc", "ipmitool sel clear")
@@ -147,7 +148,7 @@ def test_journalctl(sh, node_store, clk):
     _, out = sh("bmc", "journalctl -u sbx-sensord")
     assert "Inlet Temp: read failed on i2c-3 addr 0x48" in out
     _, out = sh("bmc", "journalctl -p err")
-    assert "sbx-sensord" in out and "fan control started" not in out
+    assert "sbx-sensord" in out and "cooling manager started" not in out
     _, out = sh("bmc", "journalctl -n 1")
     assert len(out.strip().splitlines()) == 1
 
@@ -203,9 +204,9 @@ def test_bmc_boot_log_shows_dead_sensor(node_store):
 def test_host_console_post_and_kernel(console, node_store):
     inject(node_store, "pcie_link_degrade", "SLOT2")
     with session(node_store) as s:
-        lines, stalled = host_boot_lines(s.node)
+        lines, end = host_boot_lines(s.node)
     text = "\n".join(t for _, t in lines)
-    assert not stalled
+    assert end == "login"
     assert "SLOT2" in text and "Gen3 x4" in text
     assert "limited by 8 GT/s PCIe x4 link at 0000:3a:00.0" in text
     out = console("host")

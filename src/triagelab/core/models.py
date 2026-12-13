@@ -33,6 +33,7 @@ class BootProgress(StrEnum):
     PRIMARY_PROCESSOR_INIT = "PrimaryProcessorInitializationStarted"
     MEMORY_INIT = "MemoryInitializationStarted"
     PCI_RESOURCE_CONFIG = "PCIResourceConfigStarted"
+    SETUP_ENTERED = "SetupEntered"  # sitting in Setup, Boot Manager or the UEFI shell
     OS_BOOT_STARTED = "OSBootStarted"
     OS_RUNNING = "OSRunning"
 
@@ -52,9 +53,10 @@ class ManagerState(StrEnum):
 class SensorKind(StrEnum):
     TEMPERATURE = "temperature"
     VOLTAGE = "voltage"
-    FAN = "fan"
     POWER = "power"
     CURRENT = "current"
+    FLOW = "flow"
+    PRESSURE = "pressure"
 
 
 class BusOwner(StrEnum):
@@ -73,6 +75,52 @@ class Severity(StrEnum):
     OK = "OK"
     WARNING = "Warning"
     CRITICAL = "Critical"
+
+
+# UEFI firmware
+
+
+class BootOption(_Model):
+    num: int  # Boot####
+    desc: str
+    kind: str  # os | pxe | shell | usb
+    device: str  # nvme0 | nic0 | nic1 | usb0 | builtin
+    file: str = ""  # loader path on that device's ESP
+    active: bool = True
+
+
+def _default_boot_options() -> list[BootOption]:
+    return [
+        BootOption(
+            num=0,
+            desc="Sandbox Linux",
+            kind="os",
+            device="nvme0",
+            file="\\EFI\\sandbox\\shimx64.efi",
+        ),
+        BootOption(num=1, desc="UEFI PXEv4 (NX-100 Port 0)", kind="pxe", device="nic0"),
+        BootOption(num=2, desc="UEFI PXEv6 (NX-100 Port 0)", kind="pxe", device="nic0"),
+        BootOption(num=3, desc="UEFI USB: SBX-TOOLS", kind="usb", device="usb0", file=""),
+        BootOption(num=4, desc="UEFI Internal Shell", kind="shell", device="builtin"),
+    ]
+
+
+class Firmware(_Model):
+    boot_options: list[BootOption] = Field(default_factory=_default_boot_options)
+    boot_order: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4])
+    boot_next: int | None = None
+    timeout_s: int = 3
+    secure_boot: bool = True
+    hyperthreading: bool = True
+    virtualization: bool = True
+    sriov: bool = False
+    pxe_enabled: bool = True
+    power_profile: str = "performance"  # performance | balanced | efficiency
+    setup_on_next_boot: bool = False  # OsIndications from the OS (systemctl --firmware-setup)
+    esp_files: dict[str, str] = Field(default_factory=dict)  # files written from the shell
+
+    def option(self, num: int) -> BootOption | None:
+        return next((o for o in self.boot_options if o.num == num), None)
 
 
 # system
@@ -116,6 +164,12 @@ class System(_Model):
     identify_forced: bool = False
     power_limit_w: int = 0
     power_limit_active: bool = False
+    # firmware: where POST stopped (setup | bootmgr | shell | noboot), None = booting on
+    fw_stop: str | None = None
+    os_delay_s: float = 0.0  # time spent in firmware before the OS loader started
+    boot_entry: int | None = None  # Boot#### the current boot is using
+    boot_attempts: list[int] = Field(default_factory=list)  # options tried this boot, in order
+    firmware: Firmware = Field(default_factory=Firmware)
     cpus: list[Cpu]
     dimms: list[Dimm]
 
@@ -207,17 +261,30 @@ class Sensor(_Model):
     unit: str
     base: float  # normal reading
     thresholds: Thresholds = Field(default_factory=Thresholds)
-    entity: str | None = None  # FAN1, CPU0, PSU1...
+    entity: str | None = None  # CPU0, PSU1, DIMM_A, SLOT2, COOLING...
     source: I2cSource | None = None
     standby: bool = False  # still reads with the host off
 
 
-class Fan(_Model):
-    id: str
+class CoolingPart(_Model):
+    id: str  # what you'd reseat/replace, e.g. CPU0_PLATE
     name: str
-    sensor: str
-    present: bool = True
-    hotswap: bool = True
+    hotswap: bool = False
+
+
+class LeakSensor(_Model):
+    channel: int  # input on the leak detection controller
+    name: str  # "Leak CPU0 Plate"
+    number: int  # ipmi sensor number
+    watches: str  # cooling part it sits under, or TRAY for the drip tray
+
+
+class Cooling(_Model):
+    type: str = "Direct liquid cooling"
+    parts: list[CoolingPart]
+    leak_sensors: list[LeakSensor]
+    leak_response: str = "power-off"  # power-off | log-only
+    leak_delay_s: float = 20.0  # how long a leak has to stay wet before the BMC acts
 
 
 class Psu(_Model):
@@ -235,7 +302,7 @@ class Chassis(_Model):
     id: str = "chassis1"
     model: str = "Sandbox 1U Chassis"
     intrusion: str = "Normal"
-    fans: list[Fan]
+    cooling: Cooling
     psus: list[Psu]
     sensors: list[Sensor]
 
@@ -364,6 +431,8 @@ class SimState(_Model):
     stall_logged: bool = False
     sensor_err_logged: dict[str, datetime] = Field(default_factory=dict)
     failsafe_logged: bool = False
+    leak_state: dict[str, str] = Field(default_factory=dict)  # sensor name -> dry/wet/open
+    leak_since: datetime | None = None  # first wet reading with the host on
     # which boot was last shown on each console ("bmc"/"host" -> boot start time)
     console_seen: dict[str, datetime] = Field(default_factory=dict)
 
@@ -433,7 +502,7 @@ class LogEntry(_Model):
     ts: datetime
     severity: Severity = Severity.OK
     message: str
-    sensor: str | None = None  # display name, e.g. "FAN2"
-    sensor_type: str | None = None  # e.g. "Fan", "Temperature", "Memory"
+    sensor: str | None = None  # display name, e.g. "CPU0 Temp"
+    sensor_type: str | None = None  # e.g. "Cooling Device", "Temperature", "Memory"
     direction: str | None = None  # "Asserted" | "Deasserted"
     data: dict[str, Any] = Field(default_factory=dict)

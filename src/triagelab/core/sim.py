@@ -35,12 +35,14 @@ _STATUS_TEXT = {
     "c_low": ("Lower Critical going low", Severity.CRITICAL),
     "nr_low": ("Lower Non-recoverable going low", Severity.CRITICAL),
 }
+_LIMIT_NAME = {"nc": "warning", "c": "critical", "nr": "non-recoverable"}
 _SENSOR_TYPE = {
     SensorKind.TEMPERATURE: "Temperature",
     SensorKind.VOLTAGE: "Voltage",
-    SensorKind.FAN: "Fan",
     SensorKind.POWER: "Power Supply",
     SensorKind.CURRENT: "Current",
+    SensorKind.FLOW: "Cooling Device",
+    SensorKind.PRESSURE: "Cooling Device",
 }
 
 
@@ -97,14 +99,15 @@ def _sensor_events(tx: Tx, node: NodeState, view: View) -> None:
                 direction="Deasserted",
                 **common,
             )
-        if sensor.kind is SensorKind.FAN and r.value == 0.0 and new in _STATUS_TEXT:
+        if sensor.kind is SensorKind.FLOW and new in _STATUS_TEXT:
             tx.append_log(
                 journal(
                     view.now,
-                    "sbx-fand",
+                    "sbx-coold",
                     398,
-                    f"{sensor.name}: tach reads 0 RPM, fan marked failed",
-                    Severity.CRITICAL,
+                    f"coolant flow {r.value:g} L/min is below the "
+                    f"{_LIMIT_NAME[new.split('_')[0]]} limit",
+                    Severity.CRITICAL if new != "nc_low" else Severity.WARNING,
                 )
             )
         if new in _STATUS_TEXT:
@@ -162,7 +165,7 @@ def _boot_events(tx: Tx, node: NodeState, view: View) -> None:
         new is BootProgress.OS_RUNNING and s.host_boot_at is None
     ):
         assert s.power_on_at is not None
-        s.host_boot_at = s.power_on_at + timedelta(seconds=OS_BOOT_OFFSET_S)
+        s.host_boot_at = s.power_on_at + timedelta(seconds=OS_BOOT_OFFSET_S + s.os_delay_s)
         tx.clear_log(LogName.DMESG)  # fresh kernel, fresh ring buffer
         boot_view = derive(node, max(view.now, s.host_boot_at))
         for e in bootlog.os_boot_dmesg(boot_view.node, s.host_boot_at):
@@ -261,25 +264,93 @@ def _journal_events(tx: Tx, node: NodeState, view: View) -> None:
         elif sid in sim.sensor_err_logged and r.status != "fail":
             del sim.sensor_err_logged[sid]
             tx.append_log(journal(view.now, "sbx-sensord", 412, f"{sensor.name}: reading restored"))
-    if view.fan_failsafe and not sim.failsafe_logged:
+    if view.failsafe and not sim.failsafe_logged:
         sim.failsafe_logged = True
-        why = (
-            "temperature input missing"
-            if any(r.status == "fail" for r in view.readings.values())
-            else "fan failure detected"
-        )
+        if (5, 0x3A) in view.dead_i2c:
+            why = "coolant loop monitor not responding"
+        elif any(r.status == "fail" for r in view.readings.values()):
+            why = "temperature input missing"
+        else:
+            why = "coolant flow critical"
         tx.append_log(
             journal(
                 view.now,
-                "sbx-fand",
+                "sbx-coold",
                 398,
-                f"{why}, entering failsafe: all zones 100% PWM",
+                f"{why}, entering failsafe: CPU power capped to 70%",
                 Severity.WARNING,
             )
         )
-    elif not view.fan_failsafe and sim.failsafe_logged:
+    elif not view.failsafe and sim.failsafe_logged:
         sim.failsafe_logged = False
-        tx.append_log(journal(view.now, "sbx-fand", 398, "leaving failsafe, policy: balanced"))
+        tx.append_log(
+            journal(view.now, "sbx-coold", 398, "leaving failsafe, CPU power cap removed")
+        )
+
+
+_LEAK_SEL = {
+    "wet": ("Leak detected", Severity.CRITICAL),
+    "open": ("Sensor failure (cable open)", Severity.WARNING),
+    "fail": ("Leak detection unavailable", Severity.CRITICAL),
+}
+
+
+def _leak_events(tx: Tx, node: NodeState, view: View) -> None:
+    sim = node.sim
+    for name, new in view.leaks.items():
+        old = sim.leak_state.get(name, "dry")
+        if new == "ns" or old == new:
+            continue
+        sim.leak_state[name] = new
+        common = {"sensor": name, "sensor_type": "Cooling Device", "data": {"leak": new}}
+        if old in _LEAK_SEL:
+            text = "Leak cleared" if old == "wet" else "Sensor OK"
+            _sel(tx, view.now, f"{name}: {text}", Severity.OK, direction="Deasserted", **common)
+        if new in _LEAK_SEL:
+            text, sev = _LEAK_SEL[new]
+            _sel(tx, view.now, f"{name}: {text}", sev, direction="Asserted", **common)
+            ch = next(ls.channel for ls in node.chassis.cooling.leak_sensors if ls.name == name)
+            tx.append_log(
+                journal(view.now, "sbx-leakd", 405, f"channel {ch} ({name}): {text.lower()}", sev)
+            )
+        elif old == "wet":
+            tx.append_log(journal(view.now, "sbx-leakd", 405, f"{name}: dry"))
+
+    # leak response: if a sensor stays wet with the host on, the BMC cuts host power
+    wet = view.leak_wet
+    host_on = node.system.power_state.value == "On"
+    if not (wet and host_on and node.chassis.cooling.leak_response == "power-off"):
+        sim.leak_since = None
+        return
+    if sim.leak_since is None:
+        sim.leak_since = view.now
+        tx.append_log(
+            journal(
+                view.now,
+                "sbx-leakd",
+                405,
+                f"leak on {', '.join(wet)}, host power off in "
+                f"{node.chassis.cooling.leak_delay_s:g}s unless it clears",
+                Severity.CRITICAL,
+            )
+        )
+        return
+    if (view.now - sim.leak_since).total_seconds() < node.chassis.cooling.leak_delay_s:
+        return
+    from triagelab.core import actions  # actions imports derive, keep this local
+
+    sim.leak_since = None
+    node.system.last_restart_cause = "power off: leak detected"
+    tx.append_log(
+        journal(
+            view.now,
+            "sbx-leakd",
+            405,
+            "leak still present, forcing host power off",
+            Severity.CRITICAL,
+        )
+    )
+    actions.leak_power_off(tx, node, view.now, wet)
 
 
 def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
@@ -302,6 +373,7 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
         if view.bmc_up:
             _sensor_events(tx, node, view)
             _journal_events(tx, node, view)
+            _leak_events(tx, node, view)
         _aer_events(tx, node, view)
         _throttle_events(tx, node, view)
     node.sim_last_tick = now

@@ -336,7 +336,7 @@ def raw_cmd(c: Cmd) -> list[str]:
         if r.value is None:
             resp = [0x00, 0x20, 0x00]  # reading unavailable bit
         else:
-            scale = 1 / 60 if sensor.kind is SensorKind.FAN else 20 if r.value < 20 else 1
+            scale = 10 if sensor.kind is SensorKind.FLOW else 20 if r.value < 20 else 1
             raw = min(0xFF, int(round(r.value * scale)))
             resp = [raw, 0xC0, 0x00 if r.status == "ok" else 0x01]
     elif (netfn, cmd) == (0x0A, 0x40):  # get sel info

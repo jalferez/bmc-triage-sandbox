@@ -9,7 +9,7 @@ from triagelab.core.models import Sensor, SensorKind
 from triagelab.tools.common import Usage
 from triagelab.tools.ipmi.common import Cmd, need
 
-UNITS = {"C": "degrees C", "V": "Volts", "RPM": "RPM", "W": "Watts", "A": "Amps"}
+UNITS = {"C": "degrees C", "V": "Volts", "W": "Watts", "A": "Amps", "L/min": "L/min", "kPa": "kPa"}
 STATUS = {
     "ok": "ok",
     "nc_low": "nc",
@@ -23,16 +23,17 @@ STATUS = {
 }
 TYPE_NAME = {
     SensorKind.TEMPERATURE: "Temperature",
-    SensorKind.FAN: "Fan",
     SensorKind.VOLTAGE: "Voltage",
     SensorKind.POWER: "Power Supply",
     SensorKind.CURRENT: "Current",
+    SensorKind.FLOW: "Cooling Device",
+    SensorKind.PRESSURE: "Cooling Device",
 }
 SENSOR_TYPES = {
     "Temperature": 0x01,
     "Voltage": 0x02,
     "Current": 0x03,
-    "Fan": 0x04,
+    "Cooling Device": 0x0A,
     "Physical Security": 0x05,
     "Processor": 0x07,
     "Power Supply": 0x08,
@@ -55,17 +56,21 @@ def entity_id(entity: str | None) -> str:
     e = entity or ""
     if e.startswith("CPU"):
         return f"3.{int(e[3:]) + 1}"
-    if e.startswith("FAN"):
-        return f"29.{e[3:]}"
     if e.startswith("PSU"):
         return f"10.{e[3:]}"
+    if e.startswith("SLOT"):
+        return f"11.{e[4:]}"
     if e.startswith("RISER"):
-        return f"11.{e[5:]}"
+        return f"16.{e[5:]}"
+    if e.startswith("DIMM_"):
+        return f"32.{ord(e[5]) - ord('A') + 1}"
+    if e == "COOLING":
+        return "30.1"
     return "7.1"
 
 
 def fmt_value(v: float, sensor: Sensor) -> str:
-    if sensor.kind in (SensorKind.FAN, SensorKind.TEMPERATURE, SensorKind.POWER):
+    if sensor.kind in (SensorKind.TEMPERATURE, SensorKind.POWER, SensorKind.PRESSURE):
         return f"{v:.0f}"
     return f"{v:.2f}"
 
@@ -104,17 +109,7 @@ def discrete_sensors(view: View) -> list[Discrete]:
             "ok" if full else "cr",
         )
     )
-    fans_ok = all(view.reading(f.sensor).status in ("ok", "ns") for f in n.chassis.fans)
-    out.append(
-        Discrete(
-            "Fan Redundancy",
-            0xA7,
-            "29.1",
-            "Fan",
-            "Fully Redundant" if fans_ok else "Redundancy Lost",
-            "ok" if fans_ok else "cr",
-        )
-    )
+    out += cooling_sensors(view)
     host_on = n.system.power_state.value == "On"
     for i, cpu in enumerate(n.system.cpus):
         if not host_on:
@@ -157,6 +152,36 @@ def discrete_sensors(view: View) -> list[Discrete]:
         )
     )
     out.append(Discrete("Watchdog2", 0xA6, "7.1", "Watchdog 2", "", "ok"))
+    return out
+
+
+_LEAK_STATE = {
+    "dry": ("", "ok"),
+    "wet": ("Leak Detected", "cr"),
+    "open": ("Sensor Failure", "nc"),
+    "fail": ("", "ns"),
+    "ns": ("", "ns"),
+}
+
+
+def cooling_sensors(view: View) -> list[Discrete]:
+    flow = view.reading("coolant_flow")
+    if view.leak_wet:
+        state, st = "Leak Detected", "cr"
+    elif flow.status == "fail":
+        state, st = "Monitor Lost", "cr"
+    elif flow.status in ("c_low", "nr_low"):
+        state, st = "Flow Critical", "cr"
+    elif flow.status == "nc_low":
+        state, st = "Flow Low", "nc"
+    elif flow.status == "ns":
+        state, st = "", "ns"
+    else:
+        state, st = "Normal", "ok"
+    out = [Discrete("Cooling Status", 0xA7, "30.1", "Cooling Device", state, st)]
+    for ls in view.node.chassis.cooling.leak_sensors:
+        state, st = _LEAK_STATE[view.leaks.get(ls.name, "ns")]
+        out.append(Discrete(ls.name, ls.number, "30.1", "Cooling Device", state, st))
     return out
 
 

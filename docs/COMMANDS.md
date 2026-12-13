@@ -9,7 +9,8 @@ Everything you can do in the lab, grouped by where you run it.
 - [5. I2C tools](#5-i2c-tools)
 - [6. Hardware map (buses, chips, sensors, FRUs)](#6-hardware-map)
 - [7. Faults you can inject](#7-faults-you-can-inject)
-- [8. What is not simulated](#8-what-is-not-simulated)
+- [8. Host firmware: Setup, Boot Manager, UEFI shell](#8-host-firmware)
+- [9. What is not simulated](#9-what-is-not-simulated)
 
 Default logins:
 
@@ -55,8 +56,9 @@ Dev commands (these show the answers, use them to build your own practice):
 | `lab debug log sel\|dmesg\|event\|journal [-n N]` | Print a log |
 | `lab debug state [subsystem]` | Raw node state as JSON |
 
-Parts for `lab hw`: `SLOT1`-`SLOT3`, `DIMM_A1`-`DIMM_B4`, `FAN1`-`FAN6`
-(hot-swap), `PSU1`-`PSU2` (hot-swap), `FRONT_IO_BOARD`, `RISER1`.
+Parts for `lab hw`: `SLOT1`-`SLOT3`, `DIMM_A1`-`DIMM_B4`, `PSU1`-`PSU2`
+(hot-swap), `FRONT_IO_BOARD`, `RISER1`, and the liquid cooling parts:
+`CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`, `LEAK_HARNESS`.
 Anything that isn't hot-swap is refused while the host is on, and the attempt
 is recorded.
 
@@ -64,6 +66,8 @@ Console notes:
 
 - Boot output plays at real speed. A BMC boot takes about 30 seconds, a host
   boot about 30 seconds. Ctrl+C leaves a console at any time.
+- During host POST press **F2** (or Del/Esc) for Setup, **F11** for the Boot
+  Manager, **F12** to try network boot first. See [section 8](#8-host-firmware).
 - If the BMC reboots (or the host goes down) while you're logged in, the
   session closes with `Connection to ... closed by remote host.`
 - `exit` logs out.
@@ -82,8 +86,10 @@ Console notes:
 | `exit` | Log out |
 
 Journal units you'll see: `systemd`, `sbx-statemgr`, `sbx-sensord` (sensor
-polling, logs read errors), `sbx-fand` (fan control, failsafe),
-`sbx-seld`, `sbx-ipmid`, `sbx-redfishd`, `sbx-powerctl` (host power requests).
+polling, logs read errors), `sbx-coold` (cooling manager: low flow, failsafe
+power cap), `sbx-leakd` (leak detection and the leak power-off),
+`sbx-seld`, `sbx-ipmid`, `sbx-redfishd`, `sbx-powerctl` (host power requests,
+leaving the firmware).
 
 Normal Linux commands (`ls`, `cat`, `grep`, `less`, `hexdump`, ...) also work.
 They are your real WSL tools.
@@ -106,6 +112,15 @@ They are your real WSL tools.
 | `dmesg -C` / `-c` | Clear / read and clear |
 | `ipmitool ...` | In-band (KCS) to the BMC. Same commands as on the BMC except `sol activate` |
 | `i2cdetect -y 0`, `i2cdump -y 0 0x50` | Host SMBus with the DIMM SPD EEPROMs (0x50-0x57) |
+| `efibootmgr [-v]` | UEFI boot entries, BootOrder, BootNext, BootCurrent |
+| `efibootmgr -n 0004` | Set BootNext (boot that entry once, here the UEFI shell) |
+| `efibootmgr -N` | Clear BootNext |
+| `efibootmgr -o 0000,0001` | Set BootOrder |
+| `efibootmgr -t 5` | Boot menu timeout |
+| `efibootmgr -b 0003 -A` / `-a` / `-B` | Make an entry inactive / active / delete it |
+| `efibootmgr -c -d /dev/nvme0n1 -p 1 -L Name -l '\EFI\sandbox\grubx64.efi'` | Create an entry |
+| `lsblk` | Disks: the NVMe (ESP + root) and the USB tools stick |
+| `systemctl reboot --firmware-setup` | Reboot and stop in Setup |
 | `reboot` / `shutdown -r now` | Restart (session drops) |
 | `poweroff` / `shutdown -h now` | Power off (session drops) |
 
@@ -128,7 +143,7 @@ and the address has to match the BMC's current IP.
 
 | Command | Notes |
 |---|---|
-| `chassis status` | Power, restore policy, intrusion, fan fault |
+| `chassis status` | Power, restore policy, intrusion, cooling fault (low flow or a leak) |
 | `chassis power status\|on\|off\|soft\|cycle\|reset\|diag` | `soft` only works if the OS is running. `diag` sends an NMI |
 | `power status\|on\|off\|soft\|cycle\|reset\|diag` | Shortcut for `chassis power` |
 | `chassis identify [seconds\|force]` | Blink the identify LED (`0` turns it off) |
@@ -136,7 +151,7 @@ and the address has to match the BMC's current IP.
 | `chassis restart_cause` | Why the host last started |
 | `chassis poh` | Power-on hours |
 | `chassis selftest` | Chassis self test |
-| `chassis bootdev none\|pxe\|disk\|safe\|diag\|cdrom\|bios [options=persistent]` | Next boot device. Shows up on the host console at the next boot |
+| `chassis bootdev none\|pxe\|disk\|safe\|diag\|cdrom\|bios [options=persistent]` | Next boot device. `pxe` tries network boot first, `disk` the OS first, `bios` stops in Setup |
 | `chassis bootparam get 5` | Show boot flags |
 
 ### mc (the BMC itself)
@@ -156,10 +171,10 @@ and the address has to match the BMC's current IP.
 | Command | Notes |
 |---|---|
 | `sdr` / `sdr list` | Name, reading, status |
-| `sdr elist [all\|full\|compact\|event\|mcloc\|fru]` | Adds sensor number and entity ID. `full` = analog sensors, `compact` = discrete (PSU status, redundancy, CPU status, memory, POST, intrusion, watchdog) |
+| `sdr elist [all\|full\|compact\|event\|mcloc\|fru]` | Adds sensor number and entity ID. `full` = analog sensors, `compact` = discrete (PSU status and redundancy, Cooling Status, leak sensors, CPU status, memory, POST, intrusion, watchdog) |
 | `sdr type list` | Sensor types |
-| `sdr type <Temperature\|Voltage\|Fan\|Power Supply\|Processor\|Memory\|...>` | Filter by type (name or hex code) |
-| `sdr entity <id>[.<instance>]` | Filter by entity, e.g. `sdr entity 29` = fans, `3.1` = CPU0 |
+| `sdr type <Temperature\|Voltage\|Cooling Device\|Power Supply\|Processor\|Memory\|...>` | Filter by type (name or hex code) |
+| `sdr entity <id>[.<instance>]` | Filter by entity: `3.1` CPU0, `10` PSUs, `11` add-in cards, `30` coolant loop, `32` memory |
 | `sdr get <name> ...` | Same as `sensor get` |
 | `sdr info` | Repository info |
 | `sensor` / `sensor list` | Reading, units, status and all six thresholds |
@@ -169,9 +184,13 @@ and the address has to match the BMC's current IP.
 | `sensor thresh "<name>" lower <lnr> <lcr> <lnc>` | Change all lower thresholds |
 
 Status column: `ok`, `nc` (non-critical), `cr` (critical), `nr`
-(non-recoverable), `na`/`ns` (no reading). Host-powered sensors (CPU, fans,
-board voltages) read `ns` while the host is off. Standby sensors (inlet,
-outlet, PSU) keep reading.
+(non-recoverable), `na`/`ns` (no reading). Host-powered sensors (CPU, DIMMs,
+cards, board voltages) read `ns` while the host is off. Standby sensors
+(inlet, outlet, PSU, the coolant loop, VBAT, P3V3 STBY) keep reading.
+
+The node is liquid cooled, so there are no fans. Look at the coolant loop
+instead: `ipmitool sdr type "Cooling Device"` or `ipmitool sdr entity 30`
+shows flow, pressures, the six leak sensors and the overall Cooling Status.
 
 ### sel (System Event Log)
 
@@ -267,7 +286,7 @@ will notice.
 | `raw 0x06 0x52 <bus> <addr8> <count> [reg]` | Master write-read. Bus byte is `(bus << 1) \| 1`, so `raw 0x06 0x52 0x07 0x90 1 0` reads the inlet sensor on bus 3 |
 | `raw 0x00 0x01` | Chassis status (byte 1 bit 0 = power on) |
 | `raw 0x00 0x02 <0\|1\|2\|3\|5>` | Chassis control: off, on, cycle, reset, soft |
-| `raw 0x04 0x2d <sensor number>` | Get sensor reading (e.g. `0x01` = inlet) |
+| `raw 0x04 0x2d <sensor number>` | Get sensor reading (e.g. `0x01` = inlet, `0x30` = coolant flow x10) |
 | `raw 0x0a 0x40` | Get SEL info |
 | `raw 0x0a 0x48` | Get SEL time (little-endian seconds) |
 | `raw 0x0a 0x10 <fru id>` | FRU inventory area info |
@@ -308,10 +327,11 @@ A chip that doesn't answer gives `Error: Read failed` (or `XX` in i2cdump).
 | Chip | Registers |
 |---|---|
 | `SBX-TMP-A` (temp sensor) | `0x00` temperature in whole °C, `0x01` config, `0x02` low limit, `0x03` high limit |
-| `SBX-VMON8` (voltage monitor) | `0x02` P12V, `0x03` P5V, `0x04` P3V3, each volts × 20 |
-| `SBX-FANCTL6` (fan controller) | `0x10`-`0x15` FAN1-6 tach as RPM / 60, `0x30`-`0x35` PWM duty % |
-| `SBX-PS1200-PMBUS` (PSU) | PMBus: `0x20` VOUT_MODE, `0x79` STATUS_WORD, `0x88` READ_VIN, `0x89` READ_IIN, `0x8b` READ_VOUT, `0x8c` READ_IOUT, `0x8d` READ_TEMPERATURE_1, `0x96` READ_POUT, `0x97` READ_PIN, `0x98` PMBUS_REVISION. LINEAR11 words except VOUT (LINEAR16, exponent from VOUT_MODE) |
-| `SBX-VR12-PMBUS` (CPU regulator) | PMBus: `0x20` VOUT_MODE (`0x17` = 2^-9), `0x8b` READ_VOUT, `0x8c` READ_IOUT, `0x8d` READ_TEMPERATURE_1, `0x96` READ_POUT |
+| `SBX-VMON12` (voltage monitor) | `0x02` P12V, `0x03` P5V, `0x04` P3V3, `0x05` P3V3 STBY, `0x06` P1V8, `0x07` P1V05, `0x08`/`0x09` CPU0/1 VDDQ, `0x0a` VBAT, each volts × 20 |
+| `SBX-CLM` (coolant loop monitor) | `0x10` flow in L/min × 10, `0x11` pressure in (kPa), `0x12` pressure out (kPa), `0x13` coolant in temp, `0x14` coolant out temp |
+| `SBX-LEAK6` (leak detection) | `0x00` wet mask (bit per channel), `0x01` open-cable mask, `0x02` channel count, `0x03` enabled mask, `0x04` response (1 = power off), `0x10`-`0x15` sense level per channel: `0xf0` dry, `0x12` wet, `0xff` open |
+| `SBX-PS1200-PMBUS` (PSU) | PMBus: `0x20` VOUT_MODE, `0x79` STATUS_WORD, `0x88` READ_VIN, `0x89` READ_IIN, `0x8b` READ_VOUT, `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT, `0x97` READ_PIN, `0x98` PMBUS_REVISION. LINEAR11 words except VOUT (LINEAR16, exponent from VOUT_MODE) |
+| `SBX-VR12-PMBUS` (CPU regulator) | PMBus: `0x20` VOUT_MODE (`0x17` = 2^-9), `0x8b` READ_VOUT, `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT |
 | `SBX-RTC` | BCD: `0x00` sec, `0x01` min, `0x02` hour, `0x03` weekday, `0x04` day, `0x05` month, `0x06` year |
 | `SBX-EE256` (FRU EEPROM) | IPMI FRU format: common header, chassis/board/product areas. Read only |
 | `SBX-SPD5` (DIMM SPD) | Simplified: `0x02` type (0x12 = DDR5), `0x03` module type, `0x04` size/8 GB, `0x05` speed/100, `0x40` mfg code, `0x80` part number, `0xa0` serial |
@@ -328,7 +348,7 @@ exponent `-2`, mantissa `920` → 230 V.
 
 | Bus | Name | Address | Chip | What it is |
 |---|---|---|---|---|
-| 1 | bmc-i2c-1-power | 0x40 | SBX-VMON8 | Board voltage monitor (P12V, P5V, P3V3) |
+| 1 | bmc-i2c-1-power | 0x40 | SBX-VMON12 | Board voltage monitor (12V, 5V, 3.3V, standby, 1.8V, 1.05V, VDDQ, VBAT) |
 | | | 0x50 | SBX-EE256 | PSU1 FRU EEPROM (FRU 2) |
 | | | 0x51 | SBX-EE256 | PSU2 FRU EEPROM (FRU 3) |
 | | | 0x58 | SBX-PS1200-PMBUS | PSU1 PMBus |
@@ -340,7 +360,8 @@ exponent `-2`, mantissa `920` → 230 V.
 | | | 0x50 | SBX-EE256 | Front IO board FRU EEPROM (FRU 1) |
 | 4 | bmc-i2c-4-cpu-vr | 0x60 | SBX-VR12-PMBUS | CPU0 voltage regulator |
 | | | 0x61 | SBX-VR12-PMBUS | CPU1 voltage regulator |
-| 5 | bmc-i2c-5-fans | 0x2c | SBX-FANCTL6 | Fan controller, 6 fans |
+| 5 | bmc-i2c-5-cooling | 0x2c | SBX-LEAK6 | Leak detection controller, 6 rope sensors |
+| | | 0x3a | SBX-CLM | Coolant loop monitor on the manifold (flow, pressure, temps) |
 | 6 | bmc-i2c-6-mainboard | 0x50 | SBX-EE256 | Mainboard FRU EEPROM (FRU 0) |
 | | | 0x68 | SBX-RTC | Real-time clock |
 
@@ -352,28 +373,63 @@ exponent `-2`, mantissa `920` → 230 V.
 
 ### Sensors
 
+40 analog sensors. Normal readings below are for a healthy node with the host on.
+
 | Name | Number | Source | Normal |
 |---|---|---|---|
-| Inlet Temp | 0x01 | i2c-3 0x48 | 24 °C |
-| Outlet Temp | 0x02 | i2c-3 0x49 | 36 °C |
-| CPU0 Temp / CPU1 Temp | 0x03 / 0x04 | CPU (PECI) | 52 / 50 °C |
-| Riser1 Temp | 0x05 | i2c-2 0x4a | 41 °C |
-| CPU0 VR Temp / CPU1 VR Temp | 0x06 / 0x07 | i2c-4 0x60 / 0x61 | 48 / 46 °C |
+| Inlet Temp / Outlet Temp | 0x01 / 0x02 | i2c-3 0x48 / 0x49 | 24 / 30 °C (air) |
+| CPU0 Temp / CPU1 Temp | 0x03 / 0x04 | CPU | 48 / 46 °C |
+| Riser1 Temp | 0x05 | i2c-2 0x4a | 38 °C |
+| CPU0 VR Temp / CPU1 VR Temp | 0x06 / 0x07 | i2c-4 0x60 / 0x61 | 44 / 43 °C |
+| DIMM A Temp / DIMM B Temp | 0x08 / 0x09 | DIMM thermal sensors | 38 / 37 °C |
+| Chipset Temp | 0x0a | board | 44 °C |
+| NVMe0 Temp / NIC Temp / RAID Temp | 0x0b-0x0d | the cards in SLOT1-3 | 39 / 52 / 55 °C |
+| Coolant In Temp / Coolant Out Temp | 0x0e / 0x0f | i2c-5 0x3a | 32 / 41 °C |
 | P12V / P5V / P3V3 | 0x10-0x12 | i2c-1 0x40 | 12.05 / 5.02 / 3.31 V |
 | CPU0 Vcore / CPU1 Vcore | 0x13 / 0x14 | i2c-4 0x60 / 0x61 | 0.85 V |
-| FAN1-FAN6 | 0x30-0x35 | i2c-5 0x2c | ~8400 RPM |
+| P3V3 STBY / P1V8 / P1V05 | 0x15-0x17 | i2c-1 0x40 | 3.30 / 1.80 / 1.05 V |
+| CPU0 VDDQ / CPU1 VDDQ | 0x18 / 0x19 | i2c-1 0x40 | 1.10 V (memory) |
+| VBAT | 0x1a | i2c-1 0x40 | 3.02 V (CMOS battery) |
+| Coolant Flow | 0x30 | i2c-5 0x3a | 1.6 L/min |
+| Coolant Press In / Out | 0x31 / 0x32 | i2c-5 0x3a | 180 / 150 kPa |
 | PSU1 Vin / PSU1 Pin | 0x50 / 0x51 | i2c-1 0x58 | 230 V / ~212 W |
 | PSU2 Vin / PSU2 Pin | 0x52 / 0x53 | i2c-1 0x59 | 231 V / ~208 W |
+| PSU1 Iout / PSU2 Iout | 0x54 / 0x55 | PMBus | ~16.5 A |
+| PSU1 Temp / PSU2 Temp | 0x56 / 0x57 | PMBus | 34 / 35 °C |
+| CPU0 Power / CPU1 Power | 0x58 / 0x59 | CPU | 145 / 138 W |
+| Total Power | 0x5a | PSU1 Pin + PSU2 Pin | ~420 W |
 
 Discrete sensors (in `sdr elist compact`): PSU1/PSU2 Status, PSU Redundancy,
-Fan Redundancy, CPU0/CPU1 Status, Memory Status, POST Status, Intrusion,
-Watchdog2.
+Cooling Status, Leak CPU0 Plate, Leak CPU1 Plate, Leak VR Plate, Leak
+Manifold, Leak Rear QD, Leak Chassis Tray, CPU0/CPU1 Status, Memory Status,
+POST Status, Intrusion, Watchdog2.
+
+### Liquid cooling
+
+No fans. Both CPUs and the VR/memory area sit under cold plates fed by a
+manifold, which connects to the rack's coolant loop through the rear quick
+disconnects. A coolant loop monitor on the manifold reports flow, pressure and
+temperature. Six rope leak sensors run under the plates, the manifold, the
+quick disconnects and along the drip tray.
+
+If a leak sensor stays wet for 20 seconds with the host on, the BMC powers the
+host off and won't power it back on until the sensor is dry. You can switch
+that to log only in Setup (Server Mgmt).
+
+| Part | What it is | Hot-swap |
+|---|---|---|
+| `CPU0_PLATE`, `CPU1_PLATE` | CPU cold plates | no |
+| `VR_PLATE` | Cold plate over the VRs and DIMMs | no |
+| `MANIFOLD` | Coolant manifold (the loop monitor sits on it) | no |
+| `REAR_QD` | Rear quick disconnects to the rack loop | no |
+| `LEAK_HARNESS` | Cable harness for the leak sensors | no |
 
 ### PCIe
 
 | BDF | Slot | Device | Link |
 |---|---|---|---|
 | 00:00.0 | | Root complex | |
+| 00:14.0 | onboard | USB 3.2 xHCI controller (front USB port, the SBX-TOOLS stick) | |
 | 02:00.0 | onboard | BMC display controller | Gen1 x1 |
 | 18:00.0 | SLOT3 | SR-8 RAID controller | Gen4 x8 |
 | 3b:00.0 / 3b:00.1 | SLOT2 | NX-100 2-port 100GbE | Gen4 x16 |
@@ -389,20 +445,102 @@ See [post-codes.md](post-codes.md).
 
 | Type | Target | What you'll see |
 |---|---|---|
-| `pcie_link_degrade` | `SLOT1`-`SLOT3` | Link trains at lower width/speed, correctable AER errors in dmesg, BIOS and kernel report the reduced link. Fix: reseat (host off) |
-| `i2c_device_dead` | `BUS:ADDR`, e.g. `3:0x48` | Chip stops answering: probe failure in BMC boot log, `--` in i2cdetect, read errors, sensor `na`, fans failsafe for temp sensors. Fix: replace the part it sits on (host off) |
-| `fan_failure` | `FAN1`-`FAN6` | 0 RPM, other fans max out, CPUs heat up over minutes, SEL threshold events, CPU throttling in dmesg. Fix: replace the fan (hot-swap) |
+| `pcie_link_degrade` | `SLOT1`-`SLOT3` | Link trains at lower width/speed, correctable AER errors in dmesg. POST, Setup, the UEFI shell (`pci -i`) and the kernel all show the reduced link. Fix: reseat (host off) |
+| `i2c_device_dead` | `BUS:ADDR`, e.g. `3:0x48` | Chip stops answering: probe failure in the BMC boot log, `--` in i2cdetect, read errors, sensor `na`. A missing temperature or coolant input puts the BMC in failsafe (CPU power capped). Fix: replace the part it sits on (host off) |
+| `coolant_flow_low` | `REAR_QD`, `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE` | `REAR_QD`: flow goes critical, inlet pressure drops, coolant out temp climbs, both CPUs heat up and throttle, failsafe power cap. A clogged plate: small flow drop (Flow Low), pressure in up and out down, only the parts under that plate heat up. Fix: reseat `REAR_QD`, replace a plate (host off) |
+| `coolant_leak` | `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD` | The leak sensor under that part goes wet, the SEL and `sbx-leakd` log it, the BMC cuts host power after 20 s, then the drip tray sensor trips too. Power on is blocked while it's wet. Fix: replace the leaking part |
+| `leak_sensor_fault` | where a leak sensor sits: `CPU0_PLATE` ... `TRAY` | `-p mode=short` (default): false leak alarm while flow, pressure and the drip tray all look fine. `-p mode=open`: "Sensor Failure (cable open)". Fix: reseat or replace `LEAK_HARNESS` |
 | `dimm_training_failure` | `DIMM_A1`-`DIMM_B4` | Next boot halts at memory training (POST 0x2E), SEL memory event, host tools unavailable. Fix: reseat or replace (host off) |
 
-Example: `lab fault inject pcie_link_degrade SLOT2 -p width=8 -p speed_gts=16`
+Examples:
+
+```
+lab fault inject pcie_link_degrade SLOT2 -p width=8 -p speed_gts=16
+lab fault inject coolant_flow_low REAR_QD
+lab fault inject coolant_leak MANIFOLD
+lab fault inject leak_sensor_fault TRAY -p mode=short
+```
 
 ---
 
-## 8. What is not simulated
+## 8. Host firmware
+
+The host has UEFI firmware you can get into the same way you would on a real
+server. Full walkthrough with exercises: [UEFI.md](UEFI.md).
+
+Ways in:
+
+| How | Where you land |
+|---|---|
+| F2 / Del / Esc during POST on `lab console host` | Setup |
+| F11 during POST | Boot Manager |
+| F12 during POST | Network boot first (fails, no DHCP), then the normal order |
+| `ipmitool chassis bootdev bios`, then a power cycle | Setup |
+| `systemctl reboot --firmware-setup` on the host | Setup |
+| `efibootmgr -n 0004`, then reboot | UEFI shell, once |
+| Nothing bootable in the boot order (e.g. you deleted the loader) | "No bootable option", then Setup |
+
+The POST code reads `0x7A` while the host sits in Setup, the Boot Manager or
+the shell, and `0x7B` when nothing could boot. `lab status` shows it.
+
+### Setup
+
+Numbered menus. Changes stay pending until you save.
+
+| Page | What's there |
+|---|---|
+| Main | BIOS version, CPUs, usable memory, BMC IP, date/time |
+| Advanced | Hyper-Threading, virtualization, power profile, SR-IOV, network boot (PXE), memory table, PCIe slots (capable vs current link) |
+| Server Mgmt | BMC firmware and IP, coolant loop readings, leak sensors, leak response (power off / log only) |
+| Boot | Timeout, BootNext, boot order (move up/down, enable/disable) |
+| Security | Secure Boot on/off |
+| Save & Exit | Save and reset, save and continue, discard, defaults, boot override, launch the UEFI shell |
+
+Settings take effect where you'd expect. Hyper-Threading changes the CPU
+count in dmesg, turning PXE off takes the PXE entries out of the boot order,
+and Secure Boot decides what the shell is allowed to run.
+
+### UEFI shell commands
+
+| Command | What it does |
+|---|---|
+| `help [cmd]` | List commands, or detailed help with examples |
+| `map [-r] [-v]` | Mapping table: `fs0:` (NVMe ESP), `fs1:` (USB stick), `blk0`-`blk4`, with device paths |
+| `fs0:` / `fs1:` | Switch file system |
+| `ls`, `cd`, `type`/`cat`, `vol` | Look around |
+| `edit <file>`, `echo text > file`, `>>`, `cp`, `mv`, `rm`, `mkdir` | Change files (saved, survive reboots) |
+| `devtree` | Device tree: root bridges, PCI devices, disks, partitions, file systems |
+| `dh [handle] [-p protocol]` | Handles and protocols (`dh -p BlockIo`, `dh 4A`) |
+| `drivers`, `devices`, `connect -r` | Loaded drivers and what they manage |
+| `pci [bus dev func] [-i]` | PCI list, or one device with its link status |
+| `smbiosview [-t type]` | SMBIOS: 0 BIOS, 1 system, 2 board, 3 chassis, 4 CPU, 9 slots, 17 DIMMs, 38 IPMI |
+| `memmap` | UEFI memory map |
+| `acpiview -l` | ACPI tables |
+| `dmpstore [name]` | UEFI variables in hex (`dmpstore BootOrder`) |
+| `bcfg boot dump [-v]` / `add` / `mv` / `rm` | Boot options |
+| `ifconfig -l`, `ifconfig -s eth0 dhcp`, `ping` | Network (there's no DHCP server, so it times out) |
+| `ver`, `date`, `time`, `getmtc`, `stall`, `set`, `alias`, `cls`, `mode` | The usual |
+| `reset [-w\|-c\|-s\|-fwui]` | Reboot, shut down, or reboot into Setup |
+| `exit` | Back to the Boot Manager |
+| `name.nsh` / `name.efi` | Run a script or a program. `startup.nsh` on fs0/fs1 runs when the shell starts |
+
+Programs on the disks:
+
+| File | What it does |
+|---|---|
+| `fs0:\EFI\sandbox\shimx64.efi` (or `grubx64.efi`, `\EFI\BOOT\BOOTX64.EFI`) | Boots Linux |
+| `fs0:\EFI\sandbox\mmx64.efi` | Key manager, nothing to do |
+| `fs1:\diag\sbxdiag.efi` | Hardware check: DIMMs, PCIe links, coolant loop and leak sensors (asks the BMC), BMC. Not signed, so it needs Secure Boot off. Saves `fs1:\diag\results.txt` |
+| `fs1:\scripts\*.nsh` | Example scripts |
+
+---
+
+## 9. What is not simulated
 
 - Redfish API (coming next)
 - AC power loss (restore policy is stored but nothing pulls the plug yet)
-- Manual fan control: PWM writes stick in the register but the fan daemon
-  stays in charge of the actual fan speed
+- The rack side of the coolant loop (CDU, pumps): the node only sees what
+  arrives at its quick disconnects
+- A full-screen UEFI editor: `edit` is line based
 - I2C muxes, IPMB to other controllers, firmware updates
 - Vendor specific ipmitool command sets (see section 4)

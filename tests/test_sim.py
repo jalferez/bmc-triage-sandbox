@@ -66,39 +66,102 @@ def test_power_state_errors(node_store):
         assert "already" in str(e)
 
 
-# fan failure -> thermal
+# coolant loop
 
 
-def test_fan_failure_heats_cpu_and_logs(node_store, clk):
-    inject(node_store, "fan_failure", "FAN2")
+def test_rear_qd_restriction_heats_both_cpus(node_store, clk):
+    inject(node_store, "coolant_flow_low", "REAR_QD")
     clk.advance(10)
     v = view(node_store)
-    assert v.reading("fan2_tach").value == 0.0
-    assert v.reading("fan1_tach").value > 12000  # others at full speed
-    assert v.fan_failsafe
+    assert v.reading("coolant_flow").status == "c_low"
+    assert v.reading("coolant_p_in").value < 130
+    assert v.failsafe
 
     clk.advance(15 * 60)
     v = view(node_store)
-    assert v.reading("cpu0_temp").value > 90
+    assert v.reading("cpu0_temp").value > 90 and v.reading("cpu1_temp").value > 85
+    assert v.reading("coolant_out_temp").status == "nc_high"  # same heat, less flow
     assert "CPU0" in v.throttling
     sel = log_text(node_store, LogName.SEL)
-    assert any(m.startswith("FAN2: Lower Critical going low") for m in sel)
+    assert any(m.startswith("Coolant Flow: Lower Critical going low") for m in sel)
     assert any(m.startswith("CPU0 Temp: Upper Non-critical going high") for m in sel)
     assert any("cpu clock throttled" in m for m in log_text(node_store, LogName.DMESG))
+    assert any("entering failsafe" in m for m in log_text(node_store, LogName.JOURNAL))
 
 
-def test_fan_replacement_recovers(node_store, clk):
-    inject(node_store, "fan_failure", "FAN2")
+def test_clogged_cold_plate_only_heats_its_cpu(node_store, clk):
+    inject(node_store, "coolant_flow_low", "CPU1_PLATE")
     clk.advance(15 * 60)
-    r = act(node_store, actions.hw, "replace", "FAN2")  # hot-swap ok while on
-    assert not r.unsafe
+    v = view(node_store)
+    assert v.reading("coolant_flow").status == "nc_low"  # only a small drop overall
+    assert v.reading("cpu1_temp").value > 85
+    assert v.reading("cpu0_temp").status == "ok"
+    assert not v.failsafe
+
+
+def test_reseating_the_qd_recovers(node_store, clk):
+    inject(node_store, "coolant_flow_low", "REAR_QD")
+    clk.advance(15 * 60)
+    r = act(node_store, actions.hw, "reseat", "REAR_QD")
+    assert r.unsafe  # not hot-swap
+    act(node_store, actions.reset_system, ResetType.FORCE_OFF)
+    act(node_store, actions.hw, "reseat", "REAR_QD")
+    act(node_store, actions.reset_system, ResetType.ON)
     clk.advance(10 * 60)
     v = view(node_store)
     assert all(r.status == "ok" for r in v.readings.values())
-    assert not v.throttling
+    assert not v.throttling and not v.failsafe
     sel = log_text(node_store, LogName.SEL)
-    assert any("CPU0 Temp: Upper Non-critical going high" in m for m in sel)
-    assert any(m == "CPU0 Temp: Upper Non-critical going high" for m in sel)  # deassert
+    assert "Coolant Flow: Lower Critical going low" in sel  # deassert
+
+
+def test_leak_trips_sensor_then_tray_and_powers_off(node_store, clk):
+    inject(node_store, "coolant_leak", "MANIFOLD")
+    clk.advance(5)
+    v = view(node_store)
+    assert v.leaks["Leak Manifold"] == "wet" and v.leaks["Leak Chassis Tray"] == "dry"
+    clk.advance(30)
+    v = view(node_store)
+    assert not v.host_up  # leak response cut power after 20 s
+    sel = log_text(node_store, LogName.SEL)
+    assert "Leak Manifold: Leak detected" in sel
+    assert any("power off by leak response (Leak Manifold)" in m for m in sel)
+    clk.advance(30)
+    assert view(node_store).leaks["Leak Chassis Tray"] == "wet"
+    try:
+        act(node_store, actions.reset_system, ResetType.ON)
+        raise AssertionError("power on should be blocked")
+    except ActionError as e:
+        assert "leak" in str(e)
+    act(node_store, actions.hw, "replace", "MANIFOLD")
+    act(node_store, actions.reset_system, ResetType.ON)
+    clk.advance(60)
+    v = view(node_store)
+    assert v.host_up and not v.leak_wet
+    assert "Leak Manifold: Leak cleared" in log_text(node_store, LogName.SEL)
+
+
+def test_shorted_leak_cable_is_a_false_alarm(node_store, clk):
+    inject(node_store, "leak_sensor_fault", "TRAY")
+    clk.advance(5)
+    v = view(node_store)
+    assert v.leak_wet == ["Leak Chassis Tray"]
+    assert v.reading("coolant_flow").status == "ok"  # loop is fine
+    with session(node_store) as s:
+        s.node.chassis.cooling.leak_response = "log-only"
+    clk.advance(60)
+    assert view(node_store).host_up
+    act(node_store, actions.reset_system, ResetType.FORCE_OFF)
+    act(node_store, actions.hw, "reseat", "LEAK_HARNESS")
+    assert not view(node_store).leak_wet
+
+
+def test_open_leak_cable_reads_sensor_failure(node_store, clk):
+    inject(node_store, "leak_sensor_fault", "CPU0_PLATE", mode="open")
+    clk.advance(5)
+    v = view(node_store)
+    assert v.leaks["Leak CPU0 Plate"] == "open" and v.host_up
+    assert "Leak CPU0 Plate: Sensor failure (cable open)" in log_text(node_store, LogName.SEL)
 
 
 # I2C
@@ -110,7 +173,7 @@ def test_dead_i2c_sensor(node_store, clk):
     v = view(node_store)
     assert v.reading("inlet_temp").status == "fail"
     assert v.reading("outlet_temp").available  # rest of the bus is fine
-    assert v.fan_failsafe
+    assert v.failsafe
     assert "Inlet Temp: reading unavailable" in log_text(node_store, LogName.SEL)
 
 
@@ -127,7 +190,7 @@ def test_i2c_fix_needs_power_off(node_store, clk):
     act(node_store, actions.reset_system, ResetType.ON)
     clk.advance(60)
     v = view(node_store)
-    assert v.reading("inlet_temp").status == "ok" and not v.fan_failsafe
+    assert v.reading("inlet_temp").status == "ok" and not v.failsafe
 
 
 # PCIe
@@ -227,7 +290,9 @@ def test_unsafe_attempt_is_audited(node_store):
 
 def test_unknown_targets_rejected(node_store):
     for ftype, target in [
-        ("fan_failure", "FAN9"),
+        ("coolant_flow_low", "FAN1"),
+        ("coolant_leak", "LEAK_HARNESS"),
+        ("leak_sensor_fault", "SLOT1"),
         ("pcie_link_degrade", "SLOT7"),
         ("i2c_device_dead", "3:0x77"),
         ("nope", "x"),

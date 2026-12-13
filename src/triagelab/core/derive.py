@@ -34,22 +34,73 @@ BOOT_STAGES: list[tuple[float, BootProgress, int]] = [
 OS_BOOT_OFFSET_S = 18.0
 POST_CODE_MEM_TRAINING_FAIL = 0x2E
 
+POST_CODE_FW_WAIT = 0x7A  # sitting in Setup / Boot Manager / UEFI shell
+POST_CODE_NO_BOOT = 0x7B  # no bootable device
+FW_STOP_S = 16.5  # where POST hands over to the boot manager
+
 BMC_REBOOT_S = 30.0
 THROTTLE_C = 90.0
-FAILSAFE_FAN_FACTOR = 1.55
 STANDBY_PSU_W = 24.0
+PSU_VOUT = 12.05
+PSU_EFF = 0.94
+FAILSAFE_CPU_CAP = 0.7  # CPU power when the BMC caps it
 
-_STAGE_ORDER = [s for _, s, _ in BOOT_STAGES]
+_STAGE_ORDER = [
+    BootProgress.PRIMARY_PROCESSOR_INIT,
+    BootProgress.MEMORY_INIT,
+    BootProgress.PCI_RESOURCE_CONFIG,
+    BootProgress.SETUP_ENTERED,  # firmware screens come after PCIe training
+    BootProgress.OS_BOOT_STARTED,
+    BootProgress.OS_RUNNING,
+]
 
-# how much of a dead fan's heating each temperature sensor sees
-_HEAT_SHARE = {
-    "cpu0_temp": 1.0,
-    "cpu1_temp": 0.85,
-    "cpu0_vr_temp": 0.45,
-    "cpu1_vr_temp": 0.4,
-    "riser1_temp": 0.35,
-    "outlet_temp": 0.3,
+# what each coolant flow restriction does: flow multiplier, CPU-side temperature
+# rise, pressure change on both sensors, and how much of the rise each sensor sees
+FLOW_EFFECTS: dict[str, dict] = {
+    "REAR_QD": {
+        "flow": 0.35,
+        "rise": 45.0,
+        "p_in": -62.0,
+        "p_out": -14.0,
+        "share": {
+            "cpu0_temp": 1.0,
+            "cpu1_temp": 0.97,
+            "cpu0_vr_temp": 0.6,
+            "cpu1_vr_temp": 0.58,
+            "dimm_a_temp": 0.5,
+            "dimm_b_temp": 0.48,
+            "outlet_temp": 0.15,
+        },
+    },
+    "CPU0_PLATE": {
+        "flow": 0.8,
+        "rise": 44.0,
+        "p_in": 16.0,
+        "p_out": -12.0,
+        "share": {"cpu0_temp": 1.0, "cpu0_vr_temp": 0.15},
+    },
+    "CPU1_PLATE": {
+        "flow": 0.8,
+        "rise": 44.0,
+        "p_in": 16.0,
+        "p_out": -12.0,
+        "share": {"cpu1_temp": 1.0, "cpu1_vr_temp": 0.15},
+    },
+    "VR_PLATE": {
+        "flow": 0.86,
+        "rise": 60.0,
+        "p_in": 10.0,
+        "p_out": -8.0,
+        "share": {
+            "cpu0_vr_temp": 1.0,
+            "cpu1_vr_temp": 0.95,
+            "dimm_a_temp": 0.75,
+            "dimm_b_temp": 0.7,
+        },
+    },
 }
+LEAK_CTL = (5, 0x2C)
+COOLANT_MON = (5, 0x3A)
 
 
 def stage_at_least(current: BootProgress, stage: BootProgress) -> bool:
@@ -80,8 +131,14 @@ class View:
     post_stalled: bool
     host_up: bool  # OS is running, host-side tools work
     dead_i2c: set[tuple[int, int]] = field(default_factory=set)
-    fan_failsafe: bool = False
+    failsafe: bool = False  # BMC lost a temperature/coolant input or flow is critical
     throttling: set[str] = field(default_factory=set)
+    leaks: dict[str, str] = field(default_factory=dict)  # leak sensor -> dry/wet/open/fail/ns
+    fw_stop: str | None = None  # where the host firmware is waiting, if anywhere
+
+    @property
+    def leak_wet(self) -> list[str]:
+        return [name for name, st in self.leaks.items() if st == "wet"]
 
     def reading(self, sensor_id: str) -> Reading:
         return self.readings[sensor_id]
@@ -92,7 +149,8 @@ def _jitter(sensor: Sensor, now: datetime) -> float:
     rng = random.Random(f"{sensor.id}:{int(now.timestamp()) // 10}")
     spread = {
         SensorKind.TEMPERATURE: 0.5,
-        SensorKind.FAN: 60.0,
+        SensorKind.FLOW: 0.02,
+        SensorKind.PRESSURE: 1.5,
         SensorKind.VOLTAGE: sensor.base * 0.004,
         SensorKind.POWER: sensor.base * 0.02,
         SensorKind.CURRENT: sensor.base * 0.02,
@@ -116,6 +174,8 @@ def _boot_state(node: NodeState, now: datetime) -> tuple[BootProgress, int, bool
     if s.power_state is not PowerState.ON or s.power_on_at is None:
         return BootProgress.NONE, 0x00, False
     elapsed = (now - s.power_on_at).total_seconds()
+    if elapsed > FW_STOP_S:
+        elapsed = max(FW_STOP_S, elapsed - s.os_delay_s)
     stage, code = BOOT_STAGES[0][1], BOOT_STAGES[0][2]
     for start, st, c in BOOT_STAGES:
         if elapsed >= start:
@@ -126,15 +186,19 @@ def _boot_state(node: NodeState, now: datetime) -> tuple[BootProgress, int, bool
     )
     if bad_dimm and stage_at_least(stage, BootProgress.PCI_RESOURCE_CONFIG):
         return BootProgress.MEMORY_INIT, POST_CODE_MEM_TRAINING_FAIL, True
+    if s.fw_stop and elapsed >= FW_STOP_S:
+        code = POST_CODE_NO_BOOT if s.fw_stop == "noboot" else POST_CODE_FW_WAIT
+        return BootProgress.SETUP_ENTERED, code, False
     return stage, code, False
 
 
 def _heat(fault: Fault, node: NodeState, now: datetime) -> float:
-    """CPU temperature rise caused by a dead fan, including cool-down after the fix."""
+    """CPU-side temperature rise from a flow restriction, including cool-down after the fix."""
     on_at = node.system.power_on_at
     if on_at is None:
         return 0.0
-    rise, tau = float(fault.params["rise_c"]), float(fault.params["tau_s"])
+    rise = float(fault.params.get("rise_c", FLOW_EFFECTS[fault.target]["rise"]))
+    tau = float(fault.params["tau_s"])
     start = max(fault.injected_at, on_at)
     if not fault.resolved:
         t = max(0.0, (now - start).total_seconds())
@@ -144,6 +208,31 @@ def _heat(fault: Fault, node: NodeState, now: datetime) -> float:
     peak = rise * (1 - math.exp(-t_hot / tau))
     t_cool = max(0.0, (now - fault.resolved_at).total_seconds())
     return peak * math.exp(-t_cool / 60.0)
+
+
+def _leaks(node: NodeState, now: datetime, bmc_up: bool, dead: set) -> dict[str, str]:
+    out: dict[str, str] = {}
+    leaking = [f for f in node.active_faults("coolant_leak") if f.injected_at <= now]
+    sensor_faults = {
+        f.target: f.params.get("mode", "short") for f in node.active_faults("leak_sensor_fault")
+    }
+    for ls in node.chassis.cooling.leak_sensors:
+        if not bmc_up:
+            st = "ns"
+        elif LEAK_CTL in dead:
+            st = "fail"
+        elif ls.watches in sensor_faults:
+            st = "wet" if sensor_faults[ls.watches] == "short" else "open"
+        elif any(f.target == ls.watches for f in leaking):
+            st = "wet"
+        elif ls.watches == "TRAY" and any(
+            (now - f.injected_at).total_seconds() >= float(f.params["drip_s"]) for f in leaking
+        ):
+            st = "wet"
+        else:
+            st = "dry"
+        out[ls.name] = st
+    return out
 
 
 def derive(node: NodeState, now: datetime) -> View:
@@ -183,8 +272,21 @@ def derive(node: NodeState, now: datetime) -> View:
     }
 
     # sensors
-    failed_fans = {f.target for f in node.active_faults("fan_failure")}
-    heat = sum((_heat(f, node, now) for f in node.faults if f.type == "fan_failure"), 0.0)
+    flow_faults = node.active_faults("coolant_flow_low")
+    flow_ratio = 1.0
+    p_delta = {"coolant_p_in": 0.0, "coolant_p_out": 0.0}
+    for f in flow_faults:
+        eff = FLOW_EFFECTS[f.target]
+        flow_ratio *= float(f.params.get("flow_factor", eff["flow"]))
+        p_delta["coolant_p_in"] += eff["p_in"]
+        p_delta["coolant_p_out"] += eff["p_out"]
+    heat: dict[str, float] = {}
+    for f in node.faults:
+        if f.type != "coolant_flow_low":
+            continue
+        h = _heat(f, node, now)
+        for sid, share in FLOW_EFFECTS[f.target]["share"].items():
+            heat[sid] = heat.get(sid, 0.0) + h * share
 
     readings: dict[str, Reading] = {}
     for sensor in v.chassis.sensors:
@@ -196,34 +298,49 @@ def derive(node: NodeState, now: datetime) -> View:
             continue
         val = sensor.base
         if sensor.kind is SensorKind.TEMPERATURE:
-            val += heat * _HEAT_SHARE.get(sensor.id, 0.0)
-        if sensor.kind is SensorKind.POWER and not host_on:
-            val = STANDBY_PSU_W / 2
+            val += heat.get(sensor.id, 0.0)
         readings[sensor.id] = Reading(val, "")
+
+    def _set(sid: str, value: float) -> None:
+        r = readings.get(sid)
+        if r is not None and r.value is not None:
+            r.value = value
+
+    base = {sn.id: sn.base for sn in v.chassis.sensors}
+    # coolant loop: flow, pressures, and return temperature (same heat, less flow = bigger delta)
+    _set("coolant_flow", base["coolant_flow"] * flow_ratio)
+    for sid, d in p_delta.items():
+        _set(sid, base[sid] + d)
+    rise = base["coolant_out_temp"] - base["coolant_in_temp"]
+    _set(
+        "coolant_out_temp",
+        base["coolant_in_temp"] + (rise / flow_ratio if host_on else 0.4),
+    )
+    # power: PSUs share the load, current follows input power
+    for psu in ("psu1", "psu2"):
+        pin = base[f"{psu}_pin"] if host_on else STANDBY_PSU_W / 2
+        _set(f"{psu}_pin", pin)
+        _set(f"{psu}_iout", pin * PSU_EFF / PSU_VOUT)
+        if not host_on:
+            _set(f"{psu}_temp", base[f"{psu}_temp"] - 6)
 
     temp_failed = any(
         r.status == "fail"
         for sid, r in readings.items()
         if v.sensor(sid).kind is SensorKind.TEMPERATURE
     )
-    failsafe = host_on and (temp_failed or bool(failed_fans))
-
-    for fan in v.chassis.fans:
-        r = readings[fan.sensor]
-        if r.value is None:
-            continue
-        if fan.id in failed_fans:
-            r.value = 0.0
-        elif failsafe:
-            r.value *= FAILSAFE_FAN_FACTOR
+    flow_r = readings["coolant_flow"]
+    flow_bad = flow_r.value is not None and threshold_status(
+        v.sensor("coolant_flow"), flow_r.value
+    ) in ("c_low", "nr_low")
+    failsafe = host_on and (temp_failed or flow_bad or COOLANT_MON in dead)
 
     for sid, r in readings.items():
         if r.value is None:
             continue
         sensor = v.sensor(sid)
         if r.value != 0.0:
-            digits = 0 if sensor.kind is SensorKind.FAN else 2
-            r.value = round(r.value + _jitter(sensor, now), digits)
+            r.value = round(r.value + _jitter(sensor, now), 2)
         r.status = threshold_status(sensor, r.value)
 
     throttling = set()
@@ -232,6 +349,22 @@ def derive(node: NodeState, now: datetime) -> View:
             r = readings[cpu.temp_sensor]
             if r.value is not None and r.value >= THROTTLE_C:
                 throttling.add(cpu.id)
+    for cpu in s.cpus:
+        sid = f"{cpu.id.lower()}_power"
+        r = readings.get(sid)
+        if r is None or r.value is None:
+            continue
+        if cpu.id in throttling:
+            r.value = round(r.value * 0.78, 2)
+        if failsafe:
+            r.value = round(r.value * FAILSAFE_CPU_CAP, 2)
+    tp = readings.get("total_power")
+    if tp is not None and tp.value is not None:
+        pins = [readings[k].value for k in ("psu1_pin", "psu2_pin")]
+        tp.value = round(sum(x for x in pins if x is not None), 2)
+        tp.status = threshold_status(v.sensor("total_power"), tp.value)
+
+    leaks = _leaks(node, now, bmc_up, dead)
 
     s.boot_progress = boot
     s.post_code = post_code
@@ -245,6 +378,8 @@ def derive(node: NodeState, now: datetime) -> View:
         post_stalled=stalled,
         host_up=host_up,
         dead_i2c=dead,
-        fan_failsafe=failsafe,
+        failsafe=failsafe,
         throttling=throttling,
+        leaks=leaks,
+        fw_stop=s.fw_stop if boot is BootProgress.SETUP_ENTERED else None,
     )

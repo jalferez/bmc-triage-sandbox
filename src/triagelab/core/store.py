@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from triagelab.core.models import LogEntry, LogName, NodeState
 
 SCHEMA_VERSION = 1
@@ -87,10 +89,16 @@ class Tx:
     def load(self) -> NodeState:
         rows = dict(self._c.execute("SELECT subsystem, doc FROM state").fetchall())
         if "system" not in rows:
-            raise StoreNotInitialized("no node state found; run `lab init` first")
+            raise StoreNotInitialized("No sandbox node found. Run `lab init` first.")
         doc: dict = {k: json.loads(v) for k, v in rows.items() if k != "_node"}
         doc.update(json.loads(rows.get("_node", "{}")))
-        return NodeState.model_validate(doc)
+        try:
+            return NodeState.model_validate(doc)
+        except ValidationError:
+            raise StoreNotInitialized(
+                "The saved node is from an older version of the lab. "
+                "Run `lab reset -y` to rebuild it."
+            ) from None
 
     def save(self, node: NodeState) -> None:
         dumped = node.model_dump(mode="json")
