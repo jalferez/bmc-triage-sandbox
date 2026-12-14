@@ -210,10 +210,15 @@ def hw_parts() -> None:
     """List the parts you can reseat or replace."""
     with _session(audit=False) as ses:
         targets = actions.hw_targets(ses.node)
-    t = Table("Part", "Hot-swap")
+        info = actions.hw_describe(ses.node)
+    t = Table("Part", "What's on it", "Hot-swap")
     for name, hot in sorted(targets.items()):
-        t.add_row(name, "yes" if hot else "no (power off first)")
+        t.add_row(name, info.get(name, ""), "yes" if hot else "no, power off first")
     console.print(t)
+    console.print(
+        "[dim]lab hw reseat PART = pull it out and push it back in (fixes bad contact). "
+        "lab hw replace PART = swap in a new one (fixes a dead part).[/dim]"
+    )
 
 
 @hw_app.command("reseat")
@@ -427,9 +432,62 @@ def scenario_start(
         raise typer.Exit(code=1) from None
     _brief(sc)
     console.print(
-        "\n[dim]lab scenario hint gives a hint (costs 5 points). "
-        "lab scenario submit when you think it's fixed.[/dim]"
+        "\n[dim]Every command you can use: lab scenario commands\n"
+        f"Stuck? lab scenario hint ({_hint_price(sc)}). "
+        "Done? lab scenario submit.[/dim]"
     )
+
+
+def _hint_price(sc: scenarios.Scenario) -> str:
+    return f"{sc.hint_cost} points each" if sc.hint_cost else "free on this one"
+
+
+CHEAT_SHEET = """\
+[bold]1. Your normal terminal: the ticket[/bold]
+  lab scenario status          show the ticket again
+  lab scenario hint            next hint
+  lab scenario submit          done: answer the root cause question, get graded
+  lab scenario abandon         give up and see the answer
+  lab status                   power, boot progress, POST code at a glance
+
+[bold]2. Your normal terminal: your hands at the rack[/bold]
+  lab power status             is the host on or off
+  lab power on | off           power button (off = clean shutdown)
+  lab power force-off          hold the power button
+  lab power cycle | restart    off and on again / reset button
+  lab bmc reset                reboot the BMC (host stays up)
+  lab hw parts                 every part, what's on it, and if it's hot-swap
+  lab hw reseat PART           pull it out, push it back in (bad contact)
+  lab hw replace PART          swap in a new one (dead part)
+  Parts that aren't hot-swap need the host off first.
+
+[bold]3. lab console bmc[/bold]  (login admin / admin, Ctrl+C to leave)
+  ipmitool sel elist           event log: what happened and when. Read this first
+  ipmitool sdr elist           every sensor and its reading
+  ipmitool sdr type "Cooling Device"   coolant flow, pressure, leak sensors
+  ipmitool sensor              sensors with thresholds
+  ipmitool chassis status      power and fault flags
+  journalctl                   BMC daemon logs (journalctl -p warning for problems)
+  i2cdetect -y BUS             which chips answer on a bus (-- = nothing there)
+  i2cget / i2cdump             read a chip's registers
+
+[bold]4. lab console host[/bold]  (login host / host, Ctrl+C to leave)
+  lspci                        PCIe devices
+  lspci -vv -s 3b:00.0         one device in detail, LnkCap vs LnkSta = link width
+  dmesg                        kernel log (dmesg --level=err,warn for problems)
+  efibootmgr -v                boot entries and boot order
+  ipmitool sel elist           the BMC's event log, from the host side
+  reboot / poweroff
+  During POST: F2 = Setup, F11 = Boot Manager (UEFI shell is in there)
+
+Full reference: docs/COMMANDS.md. Walkthrough: docs/TUTORIAL.md\
+"""
+
+
+@scenario_app.command("commands")
+def scenario_commands() -> None:
+    """Cheat sheet: every command you can use to work a ticket."""
+    console.print(CHEAT_SHEET, highlight=False)
 
 
 @scenario_app.command("status")
@@ -447,7 +505,7 @@ def scenario_status() -> None:
 
 @scenario_app.command("hint")
 def scenario_hint() -> None:
-    """Get the next hint (5 points each)."""
+    """Get the next hint (costs points, except in the tutorial)."""
     with _session(audit=False) as ses:
         sc = _active(ses.tx)
         h = scenarios.next_hint(ses.tx, sc)
@@ -456,6 +514,8 @@ def scenario_hint() -> None:
         return
     n, text = h
     console.print(f"[bold]Hint {n}/{len(sc.hints)}:[/bold] {text}")
+    if sc.hint_cost:
+        console.print(f"[dim](-{sc.hint_cost} points)[/dim]")
 
 
 def _ask_cause(sc: scenarios.Scenario) -> int | None:

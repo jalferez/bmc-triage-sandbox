@@ -23,7 +23,7 @@ root_cause:
 hints:
   - Check the BMC journal. Is it running in a mode it shouldn't be?
   - One temperature sensor has no reading. Which bus and address is it on?
-  - "i2cdetect on that bus. If the chip doesn't answer, check which board it lives on: the FRU column in the hw parts list helps."
+  - "i2cdetect on that bus. If the chip doesn't answer, lab hw parts shows which board that chip sits on."
 debrief: |
   The inlet temp sensor at 0x48 on bus 3 stopped answering. With an input
   missing, the BMC can't trust its thermal picture, so it goes into failsafe

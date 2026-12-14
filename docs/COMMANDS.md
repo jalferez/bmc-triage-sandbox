@@ -16,9 +16,9 @@ Default logins:
 
 | Where | User | Password |
 |---|---|---|
-| BMC console and `ipmitool -I lanplus` | `admin` | `sandbox` |
+| BMC console and `ipmitool -I lanplus` | `admin` | `admin` |
 | BMC (disabled until you enable it) | `operator` | `operator1` |
-| Host console | `admin` | `sandbox` |
+| Host console | `host` | `host` |
 
 The BMC login uses the BMC's own user table, so if you change a password with
 `ipmitool user set password`, the console login changes too.
@@ -39,19 +39,21 @@ Run these from your normal WSL terminal (with the venv active).
 | `lab power status` | Host power state |
 | `lab power on\|off\|force-off\|restart\|cycle` | Front-panel style power control (`off` = graceful) |
 | `lab bmc reset` | Reboot the BMC (host keeps running) |
-| `lab hw parts` | List parts you can reseat/replace and whether they hot-swap |
+| `lab hw parts` | Every part, what's on it (card, chips and their I2C addresses), and whether it hot-swaps |
 | `lab hw reseat <part>` | Pull a part and push it back in |
 | `lab hw replace <part>` | Swap a part for a known good one |
 | `lab --db PATH ...` | Use a different node database (or set `TRIAGELAB_DB`) |
 | `lab --version` | Show version |
 
-Scenarios (practice tickets with a grade at the end, see [SCENARIOS.md](SCENARIOS.md)):
+Scenarios (practice tickets with a grade at the end, see [SCENARIOS.md](SCENARIOS.md).
+First time? Start with `lab scenario start first-ticket` and [TUTORIAL.md](TUTORIAL.md)):
 
 | Command | What it does |
 |---|---|
 | `lab scenario list` | All scenarios, difficulty and your best score |
 | `lab scenario start <name> [-y]` | Rebuild the node, break it, show the ticket. `<name>` can also be a path to your own `.yaml` |
 | `lab scenario status` | Show the ticket again, time spent, hints used |
+| `lab scenario commands` | Cheat sheet of every command you can use on a ticket |
 | `lab scenario hint` | Next hint (5 points each) |
 | `lab scenario submit [--cause N] [--force]` | Close the ticket: pick the root cause and get graded |
 | `lab scenario abandon [-y]` | Give up and see the answer. The node stays broken so you can look around |
@@ -144,7 +146,7 @@ Works on the BMC shell and on the host shell (in-band). Global options are
 accepted, so you can practice the real syntax:
 
 ```
-ipmitool -I lanplus -H 192.0.2.10 -U admin -P sandbox <command>
+ipmitool -I lanplus -H 192.0.2.10 -U admin -P admin <command>
 ipmitool -I lanplus -H 192.0.2.10 -U admin -E <command>    # password from $IPMI_PASSWORD
 ```
 

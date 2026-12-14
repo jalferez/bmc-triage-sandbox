@@ -297,6 +297,32 @@ def hw_targets(node: NodeState) -> dict[str, bool]:
     return out
 
 
+def hw_describe(node: NodeState) -> dict[str, str]:
+    """Part -> what it is and what's on it, for `lab hw parts`."""
+    out: dict[str, list[str]] = {}
+    for d in node.pcie.devices:
+        if d.slot and d.kind == "endpoint":
+            # 0000:3b:00.1 -> 3b:00, so both ports of a card read as one
+            out.setdefault(d.slot, []).append(f"{d.name} (PCIe {d.bdf[5:-2]})")
+    for d in node.system.dimms:
+        out.setdefault(d.slot, []).append(f"{d.size_gb} GB DIMM")
+    for part in node.chassis.cooling.parts:
+        out.setdefault(part.id, []).append(part.name)
+    for p in node.chassis.psus:
+        out.setdefault(p.id, []).append(f"{p.name}, {p.capacity_w} W")
+    for bus in node.i2c.buses:
+        for dev in bus.devices:
+            if dev.fru and dev.fru != "SYSBOARD":
+                role = dev.role.replace("_", " ")
+                if dev.role.startswith("fru"):
+                    role = "FRU EEPROM"
+                elif dev.role.startswith("psu"):
+                    role = "PMBus"
+                out.setdefault(dev.fru, []).append(f"{role} chip (i2c {bus.id}:{dev.addr:#04x})")
+    # a dual port card shows up as two functions, list it once
+    return {k: ", ".join(dict.fromkeys(v)) for k, v in out.items()}
+
+
 def hw(tx: Tx, node: NodeState, now: datetime, action: HwAction | str, target: str) -> Result:
     act = HwAction(action)
     targets = hw_targets(node)

@@ -118,7 +118,7 @@ def test_custom_scenario_from_file(store, tmp_path, sh, clk):
 def test_evidence_classifier():
     ev = scenarios.evidence_of
     assert ev("bmc", "ipmitool sel elist") == {"sel"}
-    assert ev("host", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P sandbox sel list") == {"sel"}
+    assert ev("host", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P admin sel list") == {"sel"}
     assert ev("bmc", "ipmitool sel info") == set()
     assert ev("bmc", "ipmitool sdr type 'Cooling Device'") == {"sensors"}
     assert ev("host", "lspci -vv") == {"pcie"}
@@ -342,3 +342,44 @@ def test_submit_asks_for_root_cause(store, sh, clk):
     assert r.exit_code == 0, r.output
     assert "Pick a number from 1 to 4" in r.output
     assert "Root cause: right" in r.output
+
+
+def test_tutorial_walkthrough(store, sh, clk):
+    r = start("first-ticket")
+    assert "lab scenario commands" in r.output
+    # the steps from docs/TUTORIAL.md
+    assert "Inlet Temp" in sh("bmc", "ipmitool sel elist")[1]
+    assert "no reading" in sh("bmc", "ipmitool sdr elist")[1]
+    sh("bmc", "ipmitool sensor")
+    sh("bmc", "ipmitool chassis status")
+    assert "failsafe" in sh("bmc", "journalctl")[1]
+    assert "--" in sh("bmc", "i2cdetect -y 3")[1]
+    assert "Width x8 (downgraded)" in sh("host", "lspci -vv -s 3b:00.0")[1]
+    sh("host", "dmesg --level=err,warn")
+    hint = lab("scenario", "hint").output
+    assert "Hint 1/5" in hint and "points" not in hint
+    parts = " ".join(lab("hw", "parts").output.split())
+    assert "inlet temp chip (i2c 3:0x48)" in parts
+    assert "(PCIe 3b:00)" in parts
+    lab("power", "off")
+    assert "Off" in lab("power", "status").output
+    lab("hw", "reseat", "SLOT2")
+    lab("hw", "replace", "FRONT_IO_BOARD")
+    lab("power", "on")
+    wait_for_os(clk, store)
+    assert "Width x16" in sh("host", "lspci -vv -s 3b:00.0")[1]
+    out = submit("--cause", "2")
+    assert "100/100" in out  # hints are free here
+
+
+def test_commands_cheat_sheet(store):
+    out = lab("scenario", "commands").output
+    for cmd in (
+        "lab hw replace",
+        "lab power status",
+        "ipmitool sel elist",
+        "lspci -vv",
+        "admin / admin",
+        "host / host",
+    ):
+        assert cmd in out

@@ -5,7 +5,11 @@ ticket the way it would come in (vague, from someone who isn't a hardware
 person), and you have to find what's wrong and fix it with the same tools you
 would use on a real box. When you're done you submit and get graded.
 
+**New here? Do [TUTORIAL.md](TUTORIAL.md) first** (`lab scenario start
+first-ticket`). It walks you through one ticket using every command below.
+
 - [Playing](#playing)
+- [Your toolbox: every command you can use](#your-toolbox)
 - [The scenarios](#the-scenarios)
 - [How grading works](#how-grading-works)
 - [Writing your own](#writing-your-own)
@@ -50,10 +54,97 @@ see what the clues looked like now that you know.
 
 Your best and last score for each scenario are kept, even across `lab reset`.
 
+## Your toolbox
+
+Everything you can use to work a ticket. `lab scenario commands` prints a
+short version of this in your terminal. The full reference with every option
+is [COMMANDS.md](COMMANDS.md).
+
+### In your WSL terminal: the ticket
+
+| Command | What it does |
+|---|---|
+| `lab scenario list` | All scenarios and your best scores |
+| `lab scenario start NAME` | Start one (wipes the node, shows the ticket) |
+| `lab scenario status` | Show the ticket again |
+| `lab scenario commands` | Cheat sheet of everything on this page |
+| `lab scenario hint` | Next hint (5 points, free in the tutorial) |
+| `lab scenario submit` | Done: answer the root cause question and get graded |
+| `lab scenario abandon` | Give up and see the answer |
+| `lab status` | Host power, boot progress, POST code, BMC state |
+
+### In your WSL terminal: your hands at the rack
+
+| Command | What it does | Real life |
+|---|---|---|
+| `lab power status` | On or off? | Looking at the power LED |
+| `lab power on` | Power on | Press the power button |
+| `lab power off` | Clean shutdown | Press the power button once |
+| `lab power force-off` | Hard off | Hold the power button |
+| `lab power restart` | Hard reset | Reset button |
+| `lab power cycle` | Off, then on | |
+| `lab bmc reset` | Reboot the BMC, host keeps running | |
+| `lab hw parts` | Every part, what's on it (cards, chips with their I2C address), and whether it's hot-swap | Looking inside the chassis |
+| `lab hw reseat PART` | Pull it out, push it back in | Fixes a bad contact: bumped card, loose connector |
+| `lab hw replace PART` | Put in a new one | Fixes a dead part. Costs a part, so reseat first when it could be a contact problem |
+
+Only PSUs are hot-swap. For anything else, `lab power off` and check
+`lab power status` says Off before you reseat or replace it.
+
+The parts: `SLOT1` (NVMe), `SLOT2` (network card), `SLOT3` (RAID card),
+`DIMM_A1`-`DIMM_B4`, `PSU1`, `PSU2`, `FRONT_IO_BOARD`, `RISER1`, and the
+cooling parts `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`,
+`LEAK_HARNESS`.
+
+### Inside the BMC (`lab console bmc`, login `admin` / `admin`)
+
+| Command | Use it to |
+|---|---|
+| `ipmitool sel elist` | Read the event log. What happened and when. Start here |
+| `ipmitool sdr elist` | See every sensor and its reading (`ns` = no reading) |
+| `ipmitool sdr type "Cooling Device"` | Coolant flow, pressure, leak sensors |
+| `ipmitool sensor` | Sensors with their thresholds |
+| `ipmitool chassis status` | Power state and fault flags |
+| `ipmitool power status` | Host on or off |
+| `journalctl` / `journalctl -p warning` | BMC daemon logs: failsafe, sensor read errors, leak handling |
+| `i2cdetect -y BUS` | Which chips answer on an I2C bus (`--` means nothing answered) |
+| `i2cget -y BUS ADDR REG` / `i2cdump -y BUS ADDR` | Read a chip's registers |
+| `ipmitool fru print` | Part numbers and serials |
+| `reboot` | Reboot the BMC |
+
+Ctrl+C to leave.
+
+### Inside the host (`lab console host`, login `host` / `host`)
+
+| Command | Use it to |
+|---|---|
+| `lspci` | List PCIe devices |
+| `lspci -vv -s 3b:00.0` | One device in detail. `LnkCap` = what it can do, `LnkSta` = what it got |
+| `lspci -tv` | PCIe tree |
+| `dmesg` / `dmesg --level=err,warn` | Kernel log: PCIe errors, driver problems |
+| `efibootmgr -v` | Boot entries and boot order |
+| `lsblk` | Disks and partitions |
+| `ipmitool sel elist` | The BMC event log, from the host side |
+| `reboot`, `poweroff` | |
+
+Ctrl+C to leave.
+
+### During host boot (on `lab console host`)
+
+| Key | Goes to |
+|---|---|
+| F2 | Setup (BIOS settings, boot order) |
+| F11 | Boot Manager (pick a boot entry, or the UEFI shell) |
+| F12 | Network boot |
+
+In the UEFI shell: `map`, `fs0:`, `ls`, `cp`, `bcfg boot dump -v`, `pci`,
+`reset`. See [UEFI.md](UEFI.md).
+
 ## The scenarios
 
 | Name | Difficulty | Ticket |
 |---|---|---|
+| `first-ticket` | tutorial | Walkthrough, follow [TUTORIAL.md](TUTORIAL.md) |
 | `nic-x8` | easy | NIC slow after a drive swap |
 | `leak-overnight` | easy | Node powered off overnight |
 | `false-leak` | medium | Leak alarm, but the tray is dry |
@@ -83,7 +174,7 @@ You start at 100.
 | Cleared the SEL before reading it | -15 |
 | Each piece of evidence you didn't look at before touching hardware | -5 |
 | Used `lab fault` or `lab debug` during the scenario | -25 |
-| Each hint | -5 |
+| Each hint | -5 (0 in the tutorial) |
 | Wrong root cause | -15 |
 
 "Evidence" depends on the scenario. A leak ticket wants you to read the SEL
@@ -144,6 +235,7 @@ root_cause:
 hints:
   - Compare LnkCap and LnkSta.
   - Reseat it with the host off.
+hint_cost: 5                   # points per hint, 0 makes them free
 debrief: |
   Shown after submit and abandon.
 ```

@@ -132,6 +132,7 @@ class Scenario(_M):
     checks: list[str] = Field(default_factory=lambda: ["faults", "host_os"])
     root_cause: RootCause | None = None
     hints: list[str] = Field(default_factory=list)
+    hint_cost: int = 5
     debrief: str = ""
     _source: str | None = PrivateAttr(default=None)  # set when loaded from a file
 
@@ -451,8 +452,8 @@ def grade(
         g.lines.append(Line(-25, "used the dev commands (lab fault / lab debug)"))
 
     hints = int(tx.get_meta(HINTS, "0") or 0)
-    if hints:
-        g.lines.append(Line(-5 * hints, f"used {hints} hint{'s' if hints > 1 else ''}"))
+    if hints and sc.hint_cost:
+        g.lines.append(Line(-sc.hint_cost * hints, f"used {hints} hint{'s' if hints > 1 else ''}"))
 
     if sc.root_cause and cause is not None:
         g.cause_ok = cause == sc.root_cause.answer

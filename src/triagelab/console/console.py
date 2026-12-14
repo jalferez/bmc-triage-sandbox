@@ -23,8 +23,9 @@ from triagelab.core.models import PowerState
 from triagelab.core.runtime import session
 from triagelab.core.store import Store
 
-USERNAME = "admin"
-PASSWORD = "sandbox"
+# host login. The BMC login comes from its own user table (admin/admin)
+USERNAME = "host"
+PASSWORD = "host"
 
 TOOLS = {
     "bmc": ["ipmitool", "i2cdetect", "i2cget", "i2cset", "i2cdump", "journalctl", "reboot"],
@@ -218,13 +219,15 @@ def run_shell(store: Store, kind: str) -> int:
     home = _data_dir(store) / "home" / kind
     home.mkdir(parents=True, exist_ok=True)
     rc = _data_dir(store) / f"{kind}.bashrc"
+    # BMC shells log you in as root, the host as the "host" user
+    prompt = f"root@{hostname}:\\w# " if kind == "bmc" else f"{USERNAME}@{hostname}:\\w$ "
     rc.write_text(
         f'export PATH="{shim_dir}:$PATH"\n'
         f'export HOME="{home}"\n'
         f'export TRIAGELAB_DB="{store.path}"\n'
         f"export TRIAGELAB_CONTEXT={kind}\n"
         f'export HISTFILE="{home}/.bash_history"\n'
-        f"PS1='root@{hostname}:\\w# '\n"
+        f"PS1='{prompt}'\n"
         'cd "$HOME"\n'
     )
     print(f"Last login: {clock.now():%a %b %d %H:%M:%S %Y} on ttyS{'4' if kind == 'bmc' else '0'}")

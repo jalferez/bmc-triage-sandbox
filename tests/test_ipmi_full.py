@@ -207,7 +207,7 @@ def test_users_and_lan_login(sh):
     sh("bmc", "ipmitool user enable 3")
     code, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U operator -P operator1 power status")
     assert code == 0 and "Chassis Power is on" in out
-    _, out = sh("bmc", "ipmitool user test 2 16 sandbox")
+    _, out = sh("bmc", "ipmitool user test 2 16 admin")
     assert "Success" in out
 
 
@@ -220,7 +220,7 @@ def test_lan_set(sh):
     sh("bmc", "ipmitool lan set 1 ipsrc dhcp")
     _, out = sh("bmc", "ipmitool lan print")
     assert "DHCP Address" in out and "IP Address              : 0.0.0.0" in out
-    code, _ = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P sandbox mc info")
+    code, _ = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P admin mc info")
     assert code == 1  # nothing answers on the old address any more
 
 
@@ -287,9 +287,11 @@ def test_exec(sh, tmp_path):
 def test_bmc_console_login_uses_user_table(node_store, sh, monkeypatch):
     from triagelab.console import console as con
 
-    assert con._check_password(node_store, "bmc", "admin", "sandbox")
+    assert con._check_password(node_store, "bmc", "admin", "admin")
+    assert con._check_password(node_store, "host", "host", "host")
+    assert not con._check_password(node_store, "host", "admin", "admin")
     sh("bmc", "ipmitool user set password 2 n3wpass")
-    assert not con._check_password(node_store, "bmc", "admin", "sandbox")
+    assert not con._check_password(node_store, "bmc", "admin", "admin")
     assert con._check_password(node_store, "bmc", "admin", "n3wpass")
 
 

@@ -193,7 +193,7 @@ def _default_users() -> list[IpmiUser]:
         IpmiUser(
             id=2,
             name="admin",
-            password="sandbox",
+            password="admin",
             enabled=True,
             privilege="ADMINISTRATOR",
             link_auth=True,

@@ -49,6 +49,7 @@ Coming next:
 - more scenarios (AC loss, BMC firmware update gone wrong, PSU issues)
 
 Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md).
+First ticket, step by step: [docs/TUTORIAL.md](docs/TUTORIAL.md).
 Scenarios and how grading works: [docs/SCENARIOS.md](docs/SCENARIOS.md).
 Learning the firmware side: [docs/UEFI.md](docs/UEFI.md).
 
@@ -68,12 +69,24 @@ On a fresh Ubuntu/WSL install you might need `sudo apt install python3-venv` fir
 
 ## Quick start: work a ticket
 
+Start with the tutorial. It walks you through a whole ticket and every command
+you'll use: [docs/TUTORIAL.md](docs/TUTORIAL.md).
+
 ```bash
-lab scenario list
-lab scenario start nic-x8
+lab scenario start first-ticket   # the guided one
+lab scenario commands             # cheat sheet of everything you can run
+lab scenario list                 # the rest
 ```
 
-You get something like this:
+The three places you type:
+
+| Where | Login | For |
+|---|---|---|
+| your WSL terminal (`lab ...`) | none | the ticket, power, reseat/replace parts |
+| `lab console bmc` | `admin` / `admin` | `ipmitool`, `journalctl`, `i2cdetect` |
+| `lab console host` | `host` / `host` | `lspci`, `dmesg`, `efibootmgr` |
+
+Ctrl+C gets you out of a console. After the tutorial, a ticket looks like this:
 
 ```
 NIC slow after a drive swap  (nic-x8, easy)
@@ -106,7 +119,7 @@ Fixed, with some mess: 75/100  (14 min)
  -5      fixed, but reseat:SLOT2 would have done it cheaper
 ```
 
-There are seven to start with: a leak that took the node down overnight, a
+After the tutorial there are seven more: a leak that took the node down overnight, a
 false leak alarm, the slow NIC, a dead sensor putting the BMC in failsafe, a
 DIMM that won't train, a deleted boot loader, and a clogged cold plate. See
 [docs/SCENARIOS.md](docs/SCENARIOS.md), including how to write your own.
@@ -116,8 +129,8 @@ DIMM that won't train, a deleted boot loader, and a clogged cold plate. See
 ```bash
 lab init                 # create a healthy node
 lab status               # summary
-lab console bmc          # BMC serial console (login: admin / sandbox)
-lab console host         # host serial console (same login), F2/F11 during POST
+lab console bmc          # BMC serial console (login: admin / admin)
+lab console host         # host serial console (login: host / host), F2/F11 during POST
 lab reset -y             # put everything back to healthy
 ```
 
@@ -161,7 +174,7 @@ Things you can do from outside, like a tech standing at the rack:
 ```bash
 lab power off|on|force-off|restart|cycle
 lab bmc reset
-lab hw parts             # what you can reseat/replace
+lab hw parts             # every part, what's on it, hot-swap or not
 lab hw reseat SLOT2
 lab hw reseat REAR_QD
 ```

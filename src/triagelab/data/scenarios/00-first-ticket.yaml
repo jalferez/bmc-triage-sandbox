@@ -1,0 +1,53 @@
+id: first-ticket
+title: "Tutorial: your first ticket"
+difficulty: tutorial
+brief: |
+  TICKET 4400  node01  P3
+  Opened by: DC tech (Sam)
+
+  I was in the back of node01's rack yesterday re-running a network cable.
+  Today the app team says node01 is slower than its neighbors, and the BMC
+  web page shows a sensor alarm I haven't seen before. Can you check it out?
+
+  New here? This one is a walkthrough. Follow docs/TUTORIAL.md step by step.
+  Hints are free on this one.
+elapsed: 22h
+events:
+  - at: 2h
+    power: "off"
+  - at: 2h5m
+    fault: {type: pcie_link_degrade, target: SLOT2, params: {width: 8, speed_gts: 16.0, aer_per_min: 2}}
+  - at: 2h6m
+    fault: {type: i2c_device_dead, target: "3:0x48"}
+  - at: 2h20m
+    power: "on"
+evidence: [sel, sensors, pcie]
+prefer: [reseat:SLOT2, replace:FRONT_IO_BOARD]
+hint_cost: 0
+root_cause:
+  choices:
+    - the network cable Sam re-ran is bad
+    - the NIC in SLOT2 got bumped and trains at x8, and the inlet temp sensor chip died (BMC in failsafe)
+    - the CPUs are overheating
+    - the BMC firmware is corrupted
+  answer: 2
+hints:
+  - Start on the BMC (lab console bmc) with ipmitool sel elist. What sensor is complaining?
+  - ipmitool sdr elist shows that sensor with no reading. journalctl on the BMC says what the BMC did about it.
+  - i2cdetect -y 3 shows whether the chip at 0x48 answers. lab hw parts shows it lives on FRONT_IO_BOARD.
+  - For the slow part, log into the host (lab console host) and run lspci -vv -s 3b:00.0. Compare LnkCap with LnkSta.
+  - Power off, reseat SLOT2, replace FRONT_IO_BOARD, power on, check again, submit.
+debrief: |
+  Two things went wrong while the rack was open. The NIC in SLOT2 got bumped
+  and came back at x8 instead of x16 (lspci LnkSta), so the network was slow.
+  And the inlet temperature sensor chip at 0x48 on bus 3 stopped answering, so
+  the BMC lost an input, went into failsafe and capped CPU power, which made
+  the node slower still.
+
+  The NIC only needed a reseat: the card is fine, it just wasn't seated. The
+  sensor chip is dead, and reseating doesn't bring a dead chip back, so the
+  board it sits on (FRONT_IO_BOARD) gets replaced.
+
+  That's the whole loop: read the ticket, look before you touch, work out a
+  theory, power off, fix, power on, check, submit. The other scenarios don't
+  walk you through it.
