@@ -54,6 +54,10 @@ Where it answers: `https://localhost`, `https://127.0.0.1`, or the BMC's own IP
 (`https://192.0.2.10`, see `ipmitool lan print 1`). Port 80 (`http://`) is
 closed, like most BMCs.
 
+From the host console (`lab console host`) the BMC is across the management
+network, so use its IP: `curl -k -u admin:admin https://192.0.2.10/redfish/v1/Systems/1`.
+`localhost` there is the host itself, which has no Redfish service.
+
 Put the URL in single quotes when it has a `$` in it (`'...?$top=5'`),
 otherwise bash eats `$top`.
 

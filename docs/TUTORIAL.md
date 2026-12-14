@@ -20,22 +20,22 @@ There are three places, and it matters which one you're in.
 
 | Where | How you get there | What it's for | Prompt looks like |
 |---|---|---|---|
-| Your WSL terminal | it's just your terminal | the ticket (`lab scenario ...`) and your hands at the rack (`lab power`, `lab hw`) | `you@pc:~/bmc-triage-sandbox$` |
+| Your terminal | it's just your terminal | the ticket (`lab scenario ...`) and your hands at the rack (`lab power`, `lab hw`) | `you@pc:~/bmc-triage-sandbox$` |
 | The BMC | `lab console bmc`, login `admin` / `admin` | event log, sensors, BMC logs, I2C | `root@node01-bmc:~#` |
 | The host (Linux) | `lab console host`, login `host` / `host` | PCIe devices, kernel log, boot entries | `host@node01:~$` |
 
 To leave a console, type **`exit`** (or press **Ctrl+D**) at its prompt. That
-drops you back in your WSL terminal, venv still active. Ctrl+C does *not*
+drops you back in your terminal, venv still active. Ctrl+C does *not*
 leave once you're logged in, it just cancels the line you're typing (it only
 works to bail out during the boot text or at the login prompt). The `lab ...`
-commands only work in your WSL terminal, not inside a console.
+commands only work in your terminal, not inside a console.
 
-If you forget a command, run `lab scenario commands` in your WSL terminal.
+If you forget a command, run `lab scenario commands` in your terminal.
 It prints a cheat sheet of everything.
 
 ## Step 1: start the ticket
 
-In your WSL terminal:
+In your terminal:
 
 ```bash
 lab scenario start first-ticket
@@ -194,7 +194,7 @@ Type **`exit`** to leave the host.
 
 ## Step 4: work out what to fix
 
-Back in your WSL terminal:
+Back in your terminal:
 
 ```bash
 lab hw parts

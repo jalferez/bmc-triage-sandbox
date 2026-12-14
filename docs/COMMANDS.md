@@ -2,7 +2,7 @@
 
 Everything you can do in the lab, grouped by where you run it.
 
-- [1. The `lab` command (your Linux/WSL shell)](#1-the-lab-command)
+- [1. The `lab` command (your own terminal)](#1-the-lab-command)
 - [2. Inside the BMC (`lab console bmc`)](#2-inside-the-bmc)
 - [3. Inside the host (`lab console host`)](#3-inside-the-host)
 - [4. ipmitool](#4-ipmitool)
@@ -27,7 +27,7 @@ The BMC login uses the BMC's own user table, so if you change a password with
 
 ## 1. The `lab` command
 
-Run these from your normal WSL terminal (with the venv active).
+Run these from your normal terminal (with the venv active).
 
 | Command | What it does |
 |---|---|
@@ -42,7 +42,7 @@ Run these from your normal WSL terminal (with the venv active).
 | `lab hw parts` | Every part, what's on it (card, chips and their I2C addresses), and whether it hot-swaps |
 | `lab hw reseat <part>` | Pull a part and push it back in |
 | `lab hw replace <part>` | Swap a part for a known good one |
-| `lab --db PATH ...` | Use a different node database (or set `TRIAGELAB_DB`) |
+| `lab --db PATH ...` | Use a different node database (or set `TRIAGELAB_DB`). Default: `~/.local/share/triagelab/node.db` |
 | `lab --version` | Show version |
 
 Scenarios (practice tickets with a grade at the end, see [SCENARIOS.md](SCENARIOS.md).
@@ -81,8 +81,10 @@ Console notes:
 - Boot output plays at real speed. A BMC boot takes about 30 seconds, a host
   boot about 30 seconds. Ctrl+C skips out while boot output is playing or at
   the login prompt. Once you are logged in, type `exit` (or Ctrl+D) to leave.
-- During host POST press **F2** (or Del/Esc) for Setup, **F11** for the Boot
-  Manager, **F12** to try network boot first. See [section 8](#8-host-firmware).
+- During host POST press **F2** (or Del/Esc/`s`) for Setup, **F11** (or `b`)
+  for the Boot Manager, **F12** (or `n`) to try network boot first. The letters
+  are there because F11 is fullscreen in Windows Terminal and Show Desktop on
+  a Mac. See [section 8](#8-host-firmware).
 - If the BMC reboots (or the host goes down) while you're logged in, the
   session closes with `Connection to ... closed by remote host.`
 - `exit` logs out.
@@ -107,8 +109,10 @@ power cap), `sbx-leakd` (leak detection and the leak power-off),
 `sbx-seld`, `sbx-ipmid`, `sbx-redfishd`, `sbx-powerctl` (host power requests,
 leaving the firmware).
 
-Normal Linux commands (`ls`, `cat`, `grep`, `less`, `hexdump`, ...) also work.
-They are your real WSL tools.
+Normal commands (`ls`, `cat`, `grep`, `less`, `hexdump`, ...) also work.
+They are the real tools from your own machine (Linux, macOS or WSL). Hardware
+tools the BMC doesn't have (`lspci`, `dmesg`, `dmidecode`, ...) say
+`command not found` instead of showing your real machine.
 
 ---
 
@@ -128,6 +132,7 @@ They are your real WSL tools.
 | `dmesg -C` / `-c` | Clear / read and clear |
 | `ipmitool ...` | In-band (KCS) to the BMC. Same commands as on the BMC except `sol activate` |
 | `i2cdetect -y 0`, `i2cdump -y 0 0x50` | Host SMBus with the DIMM SPD EEPROMs (0x50-0x57) |
+| `curl -k -u admin:admin https://192.0.2.10/redfish/v1/...` | Redfish on the BMC, over the network from the host. See [REDFISH.md](REDFISH.md) |
 | `efibootmgr [-v]` | UEFI boot entries, BootOrder, BootNext, BootCurrent |
 | `efibootmgr -n 0004` | Set BootNext (boot that entry once, here the UEFI shell) |
 | `efibootmgr -N` | Clear BootNext |
@@ -497,9 +502,9 @@ Ways in:
 
 | How | Where you land |
 |---|---|
-| F2 / Del / Esc during POST on `lab console host` | Setup |
-| F11 during POST | Boot Manager |
-| F12 during POST | Network boot first (fails, no DHCP), then the normal order |
+| F2 / Del / Esc / `s` during POST on `lab console host` | Setup |
+| F11 / `b` during POST | Boot Manager |
+| F12 / `n` during POST | Network boot first (fails, no DHCP), then the normal order |
 | `ipmitool chassis bootdev bios`, then a power cycle | Setup |
 | `systemctl reboot --firmware-setup` on the host | Setup |
 | `efibootmgr -n 0004`, then reboot | UEFI shell, once |

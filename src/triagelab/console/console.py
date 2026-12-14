@@ -39,6 +39,7 @@ TOOLS = {
         "reboot",
     ],
     "host": [
+        "curl",
         "nvme",
         "edac-util",
         "lspci",
@@ -217,6 +218,17 @@ def _login(store: Store, kind: str, hostname: str) -> bool:
     return False
 
 
+# Real tools on your own machine that would show your real hardware or logs.
+# Inside a console that doesn't have them, they're "command not found".
+_HIDE = {
+    "lspci", "setpci", "lsusb", "lshw", "lscpu", "lsmem", "lsblk", "dmidecode", "biosdecode",
+    "hwinfo", "inxi", "dmesg", "journalctl", "systemctl", "efibootmgr", "mokutil", "nvme",
+    "smartctl", "edac-util", "ras-mc-ctl", "mcelog", "sensors", "ipmitool", "ipmi-sensors",
+    "ipmi-sel", "i2cdetect", "i2cget", "i2cset", "i2cdump", "i2ctransfer", "fwupdmgr",
+    "curl", "wget", "reboot", "poweroff", "shutdown", "halt",
+}  # fmt: skip
+
+
 def _write_shims(store: Store, kind: str) -> Path:
     shim_dir = _data_dir(store) / "shims" / kind
     shim_dir.mkdir(parents=True, exist_ok=True)
@@ -232,6 +244,11 @@ def _write_shims(store: Store, kind: str) -> Path:
             'if [ "$rc" -eq 75 ]; then kill -HUP "$PPID" 2>/dev/null; fi\n'
             'exit "$rc"\n'
         )
+        p.chmod(0o755)
+    for tool in sorted(_HIDE - set(TOOLS[kind])):
+        p = shim_dir / tool
+        msg = f"-bash: {tool}: command not found"
+        p.write_text(f'#!/usr/bin/env bash\necho "{msg}" >&2\nexit 127\n')
         p.chmod(0o755)
     return shim_dir
 

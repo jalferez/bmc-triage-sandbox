@@ -75,4 +75,10 @@ def test_host_console(env):
     p = login(env, "host", "host", "host")
     assert "Ethernet controller" in run(p, "host", "lspci")
     assert "Boot0000" in run(p, "host", "efibootmgr")
+    assert "command not found" in run(p, "host", "journalctl")  # BMC tool, not your real logs
+    out = run(p, "host", "curl -sk -u admin:admin https://192.0.2.10/redfish/v1/Systems/1")
+    assert '"PowerState": "On"' in out  # the BMC across the network
+    assert "(7)" in run(p, "host", "curl -k https://localhost/redfish/v1/")
+    out = run(p, "host", "lspci | head -1")
+    assert "Host bridge" in out and "Traceback" not in out
     logout(p)

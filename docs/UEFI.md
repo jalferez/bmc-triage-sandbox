@@ -39,7 +39,11 @@ lab console host
 
 ```
 Press <F2> or <DEL> for Setup, <F11> for Boot Manager, <F12> for Network Boot
+(no F-keys? s = Setup, b = Boot Manager, n = Network Boot)
 ```
+
+No F-keys, or your terminal steals them (F11 is fullscreen in Windows
+Terminal, Show Desktop on a Mac)? Press `s`, `b` or `n` instead.
 
 You have until the PCIe list finishes (about 16 seconds) to press a key. If
 the host is already up, reboot it first (`lab power restart`, or `reboot` on

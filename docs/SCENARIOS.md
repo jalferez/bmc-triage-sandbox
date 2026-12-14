@@ -30,7 +30,7 @@ Then work it like a real ticket:
 
 ```bash
 lab console bmc        # ipmitool sel elist, ipmitool sdr, journalctl ...
-lab console host       # lspci, dmesg, efibootmgr, F2/F11 during POST ...
+lab console host       # lspci, dmesg, efibootmgr, F2/F11 (or s/b) during POST ...
 lab power off
 lab hw reseat SLOT2
 lab power on
@@ -60,7 +60,7 @@ Everything you can use to work a ticket. `lab scenario commands` prints a
 short version of this in your terminal. The full reference with every option
 is [COMMANDS.md](COMMANDS.md).
 
-### In your WSL terminal: the ticket
+### In your terminal: the ticket
 
 | Command | What it does |
 |---|---|
@@ -73,7 +73,7 @@ is [COMMANDS.md](COMMANDS.md).
 | `lab scenario abandon` | Give up and see the answer |
 | `lab status` | Host power, boot progress, POST code, BMC state |
 
-### In your WSL terminal: your hands at the rack
+### In your terminal: your hands at the rack
 
 | Command | What it does | Real life |
 |---|---|---|
@@ -153,9 +153,9 @@ Full walkthrough: [REDFISH.md](REDFISH.md).
 
 | Key | Goes to |
 |---|---|
-| F2 | Setup (BIOS settings, boot order) |
-| F11 | Boot Manager (pick a boot entry, or the UEFI shell) |
-| F12 | Network boot |
+| F2 or `s` | Setup (BIOS settings, boot order) |
+| F11 or `b` | Boot Manager (pick a boot entry, or the UEFI shell) |
+| F12 or `n` | Network boot |
 
 In the UEFI shell: `map`, `fs0:`, `ls`, `cp`, `bcfg boot dump -v`, `pci`,
 `reset`. See [UEFI.md](UEFI.md).

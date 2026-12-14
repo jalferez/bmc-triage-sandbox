@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 from triagelab.core.actions import ActionError
@@ -36,6 +37,7 @@ TOOLS = {
         "lsblk": hosttools.lsblk,
         "nvme": hosttools.nvme,
         "edac-util": hosttools.edac_util,
+        "curl": curl.curl,
     },
 }
 
@@ -62,6 +64,11 @@ def run(ctx: str, tool: str, args: list[str], store: Store | None = None) -> int
         return 1
     except KeyboardInterrupt:
         return 130
+    except BrokenPipeError:
+        # `lspci | head` closed the pipe early: stop quietly like the real tools
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        return 141
 
 
 def main() -> int:

@@ -1,8 +1,9 @@
-"""curl on the BMC, for talking to its own Redfish service.
+"""curl, for talking to the BMC's Redfish service.
 
-Only the BMC's own web server answers: https://localhost, https://127.0.0.1 or
-the BMC's IP. It has a self-signed cert like every BMC out of the box, so you
-need -k. Plain http:// is refused (port 80 is closed).
+On the BMC: https://localhost, https://127.0.0.1 or its own IP. From the host:
+only the BMC's IP (the host has no web server of its own). The BMC has a
+self-signed cert like every BMC out of the box, so you need -k. Plain http://
+is refused (port 80 is closed).
 
 Supports the flags people actually use for Redfish:
   -k -s -S -i -v -f -L -u USER[:PASS] -X METHOD -H 'Name: value'
@@ -192,7 +193,13 @@ def curl(env: Env, args: list[str]) -> int:
         bmc_ip = s.node.manager.ip_address
     if url.scheme not in ("http", "https"):
         return _fail(opts, 1, f'Protocol "{url.scheme}" not supported')
-    if host not in ("localhost", "127.0.0.1", bmc_ip):
+    # on the BMC its own web server is local; from the host it's across the network
+    local = env.ctx == "bmc" and host in ("localhost", "127.0.0.1")
+    if host in ("localhost", "127.0.0.1") and not local:
+        port = url.port or (443 if url.scheme == "https" else 80)
+        msg = f"Failed to connect to {host} port {port} after 0 ms: Couldn't connect to server"
+        return _fail(opts, 7, msg)
+    if not local and host != bmc_ip:
         if host.replace(".", "").isdigit():
             port = url.port or (443 if url.scheme == "https" else 80)
             msg = f"Failed to connect to {host} port {port} after 3002 ms: Timeout was reached"
