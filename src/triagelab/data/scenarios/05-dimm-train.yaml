@@ -1,0 +1,33 @@
+id: dimm-train
+title: Stuck in POST after patching
+difficulty: medium
+brief: |
+  TICKET 4547  node01  P2
+  Opened by: patching automation
+
+  Reboot after kernel patching never came back. Host has been unreachable
+  since. BMC answers fine. Please fix and let us know when the host is up.
+elapsed: 40m
+events:
+  - at: 0
+    fault: {type: dimm_training_failure, target: DIMM_B2}
+  - at: 2m
+    power: restart
+evidence: [sel]
+prefer: [reseat:DIMM_B2]
+root_cause:
+  choices:
+    - the new kernel doesn't boot
+    - the boot order changed during patching
+    - a DIMM failed memory training and POST stopped
+    - the NVMe drive died
+  answer: 3
+hints:
+  - Is the host stuck in the OS, the boot loader, or before that? Look at the POST code.
+  - The SEL logs memory events with the slot name.
+  - Power off, reseat that DIMM, power on. Replace it only if that doesn't work.
+debrief: |
+  DIMM_B2 failed memory training on the reboot, so POST stopped before the
+  OS ever ran. The new kernel had nothing to do with it. The SEL has a memory
+  event naming the slot and a POST error with the code, and the host console
+  shows it sitting in POST. Reseating is the cheap first try.

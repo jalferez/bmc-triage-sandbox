@@ -1,0 +1,33 @@
+id: false-leak
+title: Leak alarm, but the tray is dry
+difficulty: medium
+brief: |
+  TICKET 4519  node01  P2
+  Opened by: DC tech (Maria)
+
+  BMC says leak and the node shut itself off about half an hour ago. I pulled
+  it out a bit and looked with a flashlight: drip tray is bone dry, no coolant
+  anywhere, no smell. I didn't touch anything else. Over to you.
+elapsed: 35m
+events:
+  - at: 3m
+    fault: {type: leak_sensor_fault, target: TRAY, params: {mode: short}}
+evidence: [sel, sensors]
+prefer: [reseat:LEAK_HARNESS]
+root_cause:
+  choices:
+    - a slow leak that dried up before the tech looked
+    - the leak sensor cable to the drip tray is shorted, false alarm
+    - the coolant loop monitor failed
+    - the CPU1 cold plate is leaking
+  answer: 2
+hints:
+  - If there was a real leak, what else would you expect to see on the coolant loop?
+  - Flow, pressure and coolant temps all look normal. Only one leak sensor says wet.
+  - The sensors all connect through one harness. Look at it before buying a cold plate.
+debrief: |
+  Only the drip tray sensor reads wet. A real leak trips the sensor at the part
+  that leaks first, then the tray, and the loop pressure drops. Here flow,
+  pressure and temps never moved and nothing upstream tripped. That points at
+  the sensor or its cable, not the plumbing. Reseating the leak harness clears
+  it. Swapping cold plates would have cost hours and parts and fixed nothing.

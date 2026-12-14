@@ -242,3 +242,9 @@ reboot
 Watch the console. PXE fails with `PXE-E16`, then Boot0000 boots Linux.
 `BootNext` is gone afterwards: it only lasts one boot. `efibootmgr -o` changes
 the order for good.
+
+## Next: test yourself
+
+Once you've done these, try `lab scenario start no-boot`. Something broke the
+boot path and you have to work out what from the console and the UEFI shell,
+then fix it so it survives a reboot. See [SCENARIOS.md](SCENARIOS.md).

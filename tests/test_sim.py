@@ -302,3 +302,16 @@ def test_unknown_targets_rejected(node_store):
             raise AssertionError(f"{ftype} {target} accepted")
         except faults.FaultError:
             pass
+
+
+def test_derive_does_not_touch_the_saved_node(node_store, clk):
+    from triagelab.core.derive import derive
+
+    with session(node_store) as s:
+        faults.inject(s.node, "pcie_link_degrade", "SLOT2", s.now, {"width": 8})
+        faults.inject(s.node, "dimm_training_failure", "DIMM_A1", s.now)
+        before = s.node.model_dump()
+        clk.advance(600)
+        v = derive(s.node, clk())
+        assert any(d.status.value != "OK" for d in v.node.pcie.devices)
+        assert s.node.model_dump() == before

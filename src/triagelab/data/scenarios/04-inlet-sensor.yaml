@@ -1,0 +1,32 @@
+id: inlet-sensor
+title: CPUs capped, nothing is hot
+difficulty: medium
+brief: |
+  TICKET 4533  node01  P3
+  Opened by: app team
+
+  Jobs on node01 got about 30% slower this morning. We checked, no new code
+  went out. The node is up and nothing is alarming in our dashboards, temps
+  look fine. Is something wrong with the hardware?
+elapsed: 3h
+events:
+  - at: 20m
+    fault: {type: i2c_device_dead, target: "3:0x48"}
+evidence: [sensors, i2c]
+root_cause:
+  choices:
+    - the CPUs are overheating and throttling
+    - the inlet temperature sensor stopped responding, the BMC went into failsafe and capped CPU power
+    - a DIMM failed and the memory runs slower
+    - the PSUs are limiting power
+  answer: 2
+hints:
+  - Check the BMC journal. Is it running in a mode it shouldn't be?
+  - One temperature sensor has no reading. Which bus and address is it on?
+  - "i2cdetect on that bus. If the chip doesn't answer, check which board it lives on: the FRU column in the hw parts list helps."
+debrief: |
+  The inlet temp sensor at 0x48 on bus 3 stopped answering. With an input
+  missing, the BMC can't trust its thermal picture, so it goes into failsafe
+  and caps CPU power at 70%. That's the 30%. The sensor reads "ns" in the SDR,
+  the journal says failsafe, and i2cdetect shows nothing at 0x48. The chip
+  sits on the front IO board, so that's the part to replace.

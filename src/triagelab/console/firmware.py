@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from triagelab.console.transcripts import attempt_lines
 from triagelab.console.uefishell import Shell
-from triagelab.core import actions
+from triagelab.core import actions, clock
 from triagelab.core.actions import ResetType
 from triagelab.core.models import Firmware, PowerState
 from triagelab.core.runtime import Session, session
@@ -93,6 +93,10 @@ class Screens:
 
     # main loop
 
+    def _note(self, what: str) -> None:
+        with self.store.transaction() as tx:
+            tx.audit(clock.now(), "host-fw", what)
+
     def run(self, where: str) -> str:
         try:
             while where not in DONE:
@@ -100,8 +104,10 @@ class Screens:
                     self.ask("")
                     where = "setup"
                 elif where == "setup":
+                    self._note("setup: opened")
                     where = self.setup()
                 elif where == "bootmgr":
+                    self._note("boot manager: opened")
                     where = self.boot_manager()
                 elif where == "shell":
                     where = Shell(self.store, self.out, self.inp).run()

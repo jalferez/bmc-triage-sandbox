@@ -236,7 +236,18 @@ def _leaks(node: NodeState, now: datetime, bmc_up: bool, dead: set) -> dict[str,
 
 
 def derive(node: NodeState, now: datetime) -> View:
-    v = node.model_copy(deep=True)
+    # only DIMM status, a couple of system fields and the PCIe devices get
+    # changed below, so only those are copied. Everything else in v is shared
+    # with node: treat view.node as read-only.
+    system = node.system.model_copy(update={"dimms": [d.model_copy() for d in node.system.dimms]})
+    devices = [
+        d.model_copy(
+            update={"link": d.link.model_copy() if d.link else None, "aer": d.aer.model_copy()}
+        )
+        for d in node.pcie.devices
+    ]
+    pcie = node.pcie.model_copy(update={"devices": devices})
+    v = node.model_copy(update={"system": system, "pcie": pcie})
     s = v.system
     host_on = s.power_state is PowerState.ON
     bmc_up = node.manager.booted_at is None or now >= node.manager.booted_at

@@ -11,7 +11,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
       - run: pip install -e '.[dev]'
       - run: ruff check src tests
       - run: ruff format --check src tests
       - run: pytest -q
+      - name: smoke test the lab command
+        env:
+          TRIAGELAB_DB: ${{ runner.temp }}/node.db
+        run: |
+          lab init
+          lab status
+          lab scenario list
+          lab scenario start nic-x8 -y
+          lab scenario status
+          lab scenario abandon -y

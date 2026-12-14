@@ -45,7 +45,19 @@ Run these from your normal WSL terminal (with the venv active).
 | `lab --db PATH ...` | Use a different node database (or set `TRIAGELAB_DB`) |
 | `lab --version` | Show version |
 
-Dev commands (these show the answers, use them to build your own practice):
+Scenarios (practice tickets with a grade at the end, see [SCENARIOS.md](SCENARIOS.md)):
+
+| Command | What it does |
+|---|---|
+| `lab scenario list` | All scenarios, difficulty and your best score |
+| `lab scenario start <name> [-y]` | Rebuild the node, break it, show the ticket. `<name>` can also be a path to your own `.yaml` |
+| `lab scenario status` | Show the ticket again, time spent, hints used |
+| `lab scenario hint` | Next hint (5 points each) |
+| `lab scenario submit [--cause N] [--force]` | Close the ticket: pick the root cause and get graded |
+| `lab scenario abandon [-y]` | Give up and see the answer. The node stays broken so you can look around |
+
+Dev commands (these show the answers, use them to build your own practice.
+During a scenario they ask first and cost 25 points):
 
 | Command | What it does |
 |---|---|

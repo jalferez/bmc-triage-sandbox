@@ -1,0 +1,37 @@
+id: nic-x8
+title: NIC slow after a drive swap
+difficulty: easy
+brief: |
+  TICKET 4471  node01  P3
+  Opened by: storage team
+
+  We swapped a drive on node01 yesterday afternoon. Since then the app team
+  says transfers top out around half of what they used to. Nothing is down,
+  it's just slow. Can someone take a look before the weekend?
+elapsed: 20h
+events:
+  - at: 0
+    power: "off"
+  - at: 2m
+    fault: {type: pcie_link_degrade, target: SLOT2, params: {width: 8, speed_gts: 16.0, aer_per_min: 2}}
+  - at: 25m
+    power: "on"
+evidence: [pcie]
+prefer: [reseat:SLOT2]
+root_cause:
+  choices:
+    - the drive that was swapped is bad
+    - the NIC in SLOT2 isn't fully seated and trains at x8
+    - the coolant loop is restricted and the NIC is throttling
+    - the BMC firmware needs an update
+  answer: 2
+hints:
+  - Compare what each PCIe card is capable of with what it actually trained at.
+  - "On the host: lspci -vv -s <address>. Look at LnkCap vs LnkSta."
+  - The card itself is probably fine. Power off, reseat it, power on.
+debrief: |
+  The NIC in SLOT2 came up at x8 instead of x16 after someone had the lid off.
+  lspci shows it: LnkCap says x16, LnkSta says x8 (downgraded), and dmesg has
+  correctable AER errors from the same port. A card that got bumped is the
+  usual reason, so a reseat is the first move. Replacing it also works but
+  costs a card for nothing.

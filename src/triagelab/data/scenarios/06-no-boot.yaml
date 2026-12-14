@@ -1,0 +1,38 @@
+id: no-boot
+title: Host keeps landing in the UEFI shell
+difficulty: hard
+brief: |
+  TICKET 4560  node01  P2
+  Opened by: Linux team
+
+  Someone ran a cleanup script on node01 that was supposed to remove old
+  kernels. After the next reboot it never came back up. Console shows some
+  kind of shell prompt. We don't think it's a hardware problem, but we can't
+  get in. Please get it booting again, and make sure it survives a reboot.
+elapsed: 30m
+events:
+  - at: 0
+    delete: 'fs0:\EFI\sandbox\shimx64.efi'
+  - at: 1m
+    power: restart
+checks: [host_os, boots]
+evidence: [firmware]
+root_cause:
+  choices:
+    - the NVMe drive died
+    - the boot loader file on the ESP was deleted, so Boot0000 points at nothing
+    - Secure Boot got turned on
+    - the BIOS settings were reset to defaults
+  answer: 2
+hints:
+  - Open the host console. Where does it end up? What did the firmware try before that?
+  - "In the UEFI shell: map, then fs0: and ls \\EFI\\sandbox. What does Boot0000 point at? (bcfg boot dump -v)"
+  - There's still a copy of the same loader somewhere on fs0. Put it back where Boot0000 looks for it, or add a boot option that points at the copy.
+debrief: |
+  The cleanup script deleted \EFI\sandbox\shimx64.efi, the file Boot0000
+  starts. The firmware tried Boot0000, then PXE, then the USB stick, and fell
+  through to the built-in shell. The drive is fine: map and ls show fs0 and
+  everything else on it. \EFI\BOOT\BOOTX64.EFI is the same loader (the
+  fallback copy), so copying it back, or adding a boot option for it with
+  bcfg, fixes it for good. Picking an entry once in the Boot Manager gets the
+  host up but the next reboot lands in the shell again.

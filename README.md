@@ -1,5 +1,7 @@
 # bmc-triage-sandbox
 
+[![CI](https://github.com/jalferez/bmc-triage-sandbox/actions/workflows/ci.yml/badge.svg)](https://github.com/jalferez/bmc-triage-sandbox/actions/workflows/ci.yml)
+
 A practice lab for troubleshooting servers and BMCs without needing real hardware.
 
 It simulates a liquid-cooled compute node (BMC, sensors, coolant loop, leak
@@ -37,13 +39,17 @@ Work in progress. What works right now:
   host goes through POST and boot, the BMC daemons log to their journal
 - six fault types: degraded PCIe link, dead I2C device, restricted coolant
   flow, coolant leak, faulty leak sensor cable, DIMM that fails memory training
+- scenarios: practice tickets with a brief, hints, a root cause question and a
+  grade based on what you actually did (did you read the SEL first, did you
+  swap parts until it worked, did you pull something with the power on)
 
 Coming next:
 
 - Redfish style REST API (FastAPI)
-- guided scenarios with a brief, hints and grading
+- more scenarios (AC loss, BMC firmware update gone wrong, PSU issues)
 
 Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md).
+Scenarios and how grading works: [docs/SCENARIOS.md](docs/SCENARIOS.md).
 Learning the firmware side: [docs/UEFI.md](docs/UEFI.md).
 
 ## Setup (Linux or WSL)
@@ -59,6 +65,51 @@ pip install -e '.[dev]'
 ```
 
 On a fresh Ubuntu/WSL install you might need `sudo apt install python3-venv` first.
+
+## Quick start: work a ticket
+
+```bash
+lab scenario list
+lab scenario start nic-x8
+```
+
+You get something like this:
+
+```
+NIC slow after a drive swap  (nic-x8, easy)
+
+TICKET 4471  node01  P3
+Opened by: storage team
+
+We swapped a drive on node01 yesterday afternoon. Since then the app team
+says transfers top out around half of what they used to. Nothing is down,
+it's just slow. Can someone take a look before the weekend?
+```
+
+Go find it (`lab console host`, `lspci -vv`, ...), fix it with `lab power` and
+`lab hw`, then:
+
+```
+$ lab scenario submit
+What was the root cause?
+  1) the drive that was swapped is bad
+  2) the NIC in SLOT2 isn't fully seated and trains at x8
+  ...
+Answer: 2
+
+NIC slow after a drive swap
+Fixed, with some mess: 75/100  (14 min)
+
+ Points  Why
+ -10     unsafe: Refused: SLOT2 is not hot-swappable. Power the host off first.
+ -10     replace SLOT1 didn't fix anything
+ -5      fixed, but reseat:SLOT2 would have done it cheaper
+```
+
+There are seven to start with: a leak that took the node down overnight, a
+false leak alarm, the slow NIC, a dead sensor putting the BMC in failsafe, a
+DIMM that won't train, a deleted boot loader, and a clogged cold plate. See
+[docs/SCENARIOS.md](docs/SCENARIOS.md), including how to write your own.
 
 ## Usage
 
@@ -115,8 +166,8 @@ lab hw reseat SLOT2
 lab hw reseat REAR_QD
 ```
 
-Until the scenarios are done you can break things by hand. These are dev
-commands and they show the answers:
+You can also break things by hand. These are dev commands and they show the
+answers (during a scenario they cost you points):
 
 ```bash
 lab fault types
@@ -142,12 +193,12 @@ along the way.
 ## Layout
 
 ```
-src/triagelab/core/   models, storage, sim, faults, actions, boot logs
+src/triagelab/core/   models, storage, sim, faults, actions, boot logs, scenarios
 src/triagelab/cli/    the lab command
 src/triagelab/console/ serial consoles, boot output, login, shells, Setup, UEFI shell
 src/triagelab/tools/  mock ipmitool, i2c tools, lspci, dmesg, journalctl
-src/triagelab/data/   baseline node definition (yaml)
-docs/                 command reference, UEFI guide, POST codes
+src/triagelab/data/   baseline node definition and scenarios (yaml)
+docs/                 command reference, scenarios, UEFI guide, POST codes
 tests/
 ```
 
@@ -156,7 +207,10 @@ tests/
 ```bash
 pytest -q
 ruff check src tests
+ruff format --check src tests
 ```
+
+GitHub Actions runs the same three on Python 3.11, 3.12 and 3.13 for every push.
 
 ## Note on the data
 

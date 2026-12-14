@@ -309,6 +309,7 @@ def hw(tx: Tx, node: NodeState, now: datetime, action: HwAction | str, target: s
         )
 
     key = f"{act.value}:{target}"
+    tx.audit(now, "hw", key)  # what was actually touched, for grading
     for f in node.active_faults():
         if key in f.fixed_by:
             f.resolved = True

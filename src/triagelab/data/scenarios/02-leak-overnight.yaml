@@ -1,0 +1,33 @@
+id: leak-overnight
+title: Node powered off overnight
+difficulty: easy
+brief: |
+  TICKET 4502  node01  P2
+  Opened by: NOC
+
+  node01 dropped off monitoring a little after 5am and it's still off. Nobody
+  touched it. The rack PDU still shows power on both feeds. Please find out
+  why it went down and get it back up.
+elapsed: 9h
+events:
+  - at: 2h
+    fault: {type: coolant_leak, target: CPU0_PLATE}
+evidence: [sel, sensors]
+root_cause:
+  choices:
+    - both PSUs lost input power
+    - the BMC crashed and took the host with it
+    - coolant leak at the CPU0 cold plate, the BMC shut the host off
+    - the OS panicked and powered itself off
+  answer: 3
+hints:
+  - The host didn't turn itself off. Find out who did. The SEL keeps that.
+  - Look at the leak sensors (ipmitool sdr type "Cooling Device").
+  - Don't power it on wet. Replace the part that's leaking, then power on.
+debrief: |
+  The CPU0 cold plate started leaking. Its leak sensor tripped, the drip tray
+  followed, and after 20 seconds of wet the BMC's leak response powered the
+  host off. The SEL has the whole story in order. The BMC refuses to power the
+  host back on while anything is still wet, which is what you want. Replacing
+  the cold plate is the fix. Clearing the SEL to make the alarm go away just
+  destroys the evidence.

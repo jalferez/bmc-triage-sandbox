@@ -160,7 +160,7 @@ class Shell:
     def _session(self, cmd: str) -> Iterator[Session]:
         # save first, then leave: Leave must not roll back what the command did
         pending: Leave | None = None
-        with session(self.store, "host-fw", f"uefi> {cmd}") as s:
+        with session(self.store) as s:  # the line itself was audited in execute()
             try:
                 yield s
             except Leave as e:
@@ -237,6 +237,8 @@ class Shell:
         line = self._expand(line.strip(), args or [])
         if not line or line.startswith("#"):
             return
+        with self.store.transaction() as tx:
+            tx.audit(clock.now(), "host-fw", f"uefi> {line}")
         redirect = None
         for op in (">>", ">"):
             if f" {op} " in f" {line} ":

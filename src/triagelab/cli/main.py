@@ -7,6 +7,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -15,7 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from triagelab import __version__
-from triagelab.core import actions, baseline, faults
+from triagelab.core import actions, baseline, clock, faults, scenarios
 from triagelab.core.actions import ActionError, ResetType
 from triagelab.core.models import LogName, NodeState
 from triagelab.core.runtime import Session, session
@@ -40,8 +41,12 @@ def _store() -> Store:
 
 
 @contextmanager
-def _session(audit: bool = True) -> Iterator[Session]:
-    command = shlex.join(["lab", *sys.argv[1:]]) if audit else None
+def _session(audit: bool | str = True) -> Iterator[Session]:
+    # audit=True logs what was typed, a string logs that instead
+    if isinstance(audit, str):
+        command: str | None = audit
+    else:
+        command = shlex.join(["lab", *sys.argv[1:]]) if audit else None
     try:
         with session(_store(), "lab" if audit else None, command) as s:
             yield s
@@ -114,7 +119,7 @@ def status() -> None:
     with _session(audit=False) as ses:
         v, node = ses.view, ses.node
         counts = {log: ses.tx.count_log(log) for log in LogName}
-        scenario = ses.tx.get_meta("active_scenario", "none")
+        scenario = ses.tx.get_meta(scenarios.ACTIVE) or "none"
 
     s, m = node.system, node.manager
     t = Table(show_header=False, box=None, padding=(0, 2))
@@ -227,6 +232,22 @@ def hw_replace(part: str) -> None:
 
 # dev tools (these give away the answers)
 
+
+def _spoiler_check() -> None:
+    """During a scenario the dev commands cost points, so ask first."""
+    try:
+        with _store().transaction() as tx:
+            sid = tx.get_meta(scenarios.ACTIVE)
+    except StoreNotInitialized:
+        return
+    if sid:
+        console.print(
+            f"[yellow]Scenario {sid} is running.[/yellow] This shows you the answer "
+            "and costs 25 points when you submit."
+        )
+        typer.confirm("Go ahead anyway?", abort=True)
+
+
 fault_app = typer.Typer(help="[dev] Inject and inspect faults by hand.", no_args_is_help=True)
 app.add_typer(fault_app, name="fault")
 
@@ -260,8 +281,9 @@ def fault_inject(
     target: str,
     param: Annotated[list[str] | None, typer.Option("--param", "-p", help="key=value")] = None,
 ) -> None:
-    """Inject a fault, e.g. `lab fault inject fan_failure FAN2`."""
-    with _session(audit=False) as ses:
+    """Inject a fault, e.g. `lab fault inject coolant_leak CPU0_PLATE`."""
+    _spoiler_check()
+    with _session(f"lab fault inject {fault_type} {target}") as ses:
         try:
             f = faults.inject(ses.node, fault_type, target, ses.now, _parse_params(param or []))
         except faults.FaultError as e:
@@ -273,7 +295,8 @@ def fault_inject(
 @fault_app.command("list")
 def fault_list() -> None:
     """Show all faults, active and resolved."""
-    with _session(audit=False) as ses:
+    _spoiler_check()
+    with _session("lab fault list") as ses:
         rows = list(ses.node.faults)
     t = Table("ID", "Type", "Target", "State", "Fixed by")
     for f in rows:
@@ -290,7 +313,8 @@ app.add_typer(debug_app, name="debug")
 @debug_app.command("sensors")
 def debug_sensors() -> None:
     """Every sensor reading right now."""
-    with _session(audit=False) as ses:
+    _spoiler_check()
+    with _session("lab debug sensors") as ses:
         v = ses.view
     t = Table("Sensor", "Reading", "Unit", "Status")
     for sensor in v.node.chassis.sensors:
@@ -314,7 +338,8 @@ def debug_log(
     except ValueError:
         err.print("[red]Log must be sel, dmesg or event[/red]")
         raise typer.Exit(code=2) from None
-    with _session(audit=False) as ses:
+    _spoiler_check()
+    with _session(f"lab debug log {name}") as ses:
         entries = ses.tx.list_log(log, limit=tail)
     for e in entries:
         print(f"{e.id:>4}  {e.ts:%Y-%m-%d %H:%M:%S}  {e.severity.value:<8}  {e.message}")
@@ -328,7 +353,8 @@ def debug_state(
     ] = None,
 ) -> None:
     """Dump raw node state as JSON."""
-    with _session(audit=False) as ses:
+    _spoiler_check()
+    with _session(f"lab debug state {subsystem or ''}".strip()) as ses:
         doc = ses.node.model_dump(mode="json")
     if subsystem:
         if subsystem not in NodeState.SUBSYSTEMS:
@@ -336,6 +362,185 @@ def debug_state(
             raise typer.Exit(code=2)
         doc = doc[subsystem]
     print(json.dumps(doc, indent=2))
+
+
+# scenarios
+
+scenario_app = typer.Typer(
+    help="Practice tickets: something is broken, find it and fix it.", no_args_is_help=True
+)
+app.add_typer(scenario_app, name="scenario")
+
+
+def _active(tx) -> scenarios.Scenario:
+    sc = scenarios.active(tx)
+    if sc is None:
+        err.print("No scenario running. Start one with [bold]lab scenario start NAME[/bold].")
+        raise typer.Exit(code=1)
+    return sc
+
+
+def _brief(sc: scenarios.Scenario) -> None:
+    console.print(f"[bold]{sc.title}[/bold]  ({sc.id}, {sc.difficulty})\n")
+    console.print(sc.brief.rstrip())
+
+
+@scenario_app.command("list")
+def scenario_list() -> None:
+    """Show the scenarios you can play."""
+    try:
+        with _store().transaction() as tx:
+            done = scenarios.scores(tx)
+    except StoreNotInitialized:
+        done = {}
+    t = Table("Name", "Difficulty", "Title", "Best")
+    for sc in scenarios.builtin():
+        best = done.get(sc.id, {}).get("best")
+        t.add_row(sc.id, sc.difficulty, sc.title, "" if best is None else str(best))
+    console.print(t)
+
+
+@scenario_app.command("start")
+def scenario_start(
+    name: Annotated[str, typer.Argument(help="Scenario name, or a path to a .yaml file")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """Rebuild the node, break it the way the scenario says, and show the ticket."""
+    try:
+        sc = scenarios.find(name)
+    except scenarios.ScenarioError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from None
+    store = _store()
+    if store.is_initialized() and not yes:
+        try:
+            with store.transaction() as tx:
+                running = tx.get_meta(scenarios.ACTIVE)
+        except StoreNotInitialized:
+            running = None
+        if running:
+            typer.confirm(f"Scenario {running} is still running. Drop it?", abort=True)
+    try:
+        scenarios.start(store, sc, clock.now())
+    except scenarios.ScenarioError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from None
+    _brief(sc)
+    console.print(
+        "\n[dim]lab scenario hint gives a hint (costs 5 points). "
+        "lab scenario submit when you think it's fixed.[/dim]"
+    )
+
+
+@scenario_app.command("status")
+def scenario_status() -> None:
+    """Show the ticket again."""
+    with _session(audit=False) as ses:
+        sc = _active(ses.tx)
+        started = ses.tx.get_meta(scenarios.STARTED)
+        hints = int(ses.tx.get_meta(scenarios.HINTS, "0") or 0)
+        now = ses.now
+    _brief(sc)
+    mins = (now - datetime.fromisoformat(started)).total_seconds() / 60 if started else 0
+    console.print(f"\n[dim]{mins:.0f} min in, {hints}/{len(sc.hints)} hints used[/dim]")
+
+
+@scenario_app.command("hint")
+def scenario_hint() -> None:
+    """Get the next hint (5 points each)."""
+    with _session(audit=False) as ses:
+        sc = _active(ses.tx)
+        h = scenarios.next_hint(ses.tx, sc)
+    if h is None:
+        console.print("No more hints for this one.")
+        return
+    n, text = h
+    console.print(f"[bold]Hint {n}/{len(sc.hints)}:[/bold] {text}")
+
+
+def _ask_cause(sc: scenarios.Scenario) -> int | None:
+    rc = sc.root_cause
+    if rc is None:
+        return None
+    console.print(f"\n[bold]{rc.question}[/bold]")
+    for i, c in enumerate(rc.choices, 1):
+        console.print(f"  {i}) {c}")
+    while True:
+        raw = typer.prompt("Answer")
+        if raw.isdigit() and 1 <= int(raw) <= len(rc.choices):
+            return int(raw)
+        console.print(f"Pick a number from 1 to {len(rc.choices)}.")
+
+
+@scenario_app.command("submit")
+def scenario_submit(
+    cause: Annotated[
+        int | None, typer.Option("--cause", "-c", help="Root cause choice, skips the question")
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Grade now even if the host is still booting")
+    ] = False,
+) -> None:
+    """Close the ticket and get graded."""
+    with _session(audit=False) as ses:
+        sc = _active(ses.tx)
+        if scenarios.booting(ses.view) and not force:
+            console.print(
+                f"The host is still booting ({ses.view.boot_progress.value}). Give it a minute "
+                "and submit again, or use --force."
+            )
+            return
+    if cause is None and sc.root_cause is not None:
+        cause = _ask_cause(sc)
+    elif cause is not None and sc.root_cause and not 1 <= cause <= len(sc.root_cause.choices):
+        err.print(f"[red]--cause must be 1 to {len(sc.root_cause.choices)}[/red]")
+        raise typer.Exit(code=2)
+    with _session(audit=False) as ses:
+        g = scenarios.grade(ses.tx, sc, ses.node, ses.view, ses.now, cause)
+        scenarios.save_score(ses.tx, g, ses.now)
+        scenarios.end(ses.tx)
+    _report(g)
+
+
+def _report(g: scenarios.Grade) -> None:
+    sc = g.scenario
+    color = "green" if g.fixed and g.score >= 70 else "yellow" if g.fixed else "red"
+    console.print(f"\n[bold]{sc.title}[/bold]")
+    console.print(f"[{color}]{g.verdict}: {g.score}/100[/{color}]  ({g.minutes:.0f} min)\n")
+    t = Table("Points", "Why", box=None)
+    for ln in g.lines:
+        t.add_row(f"{ln.points:+d}" if ln.points else "0", ln.text)
+    console.print(t)
+    if sc.root_cause and g.cause_ok is not None:
+        right = sc.root_cause.choices[sc.root_cause.answer - 1]
+        mark = "[green]right[/green]" if g.cause_ok else "[red]wrong[/red]"
+        console.print(f"\nRoot cause: {mark}. It was: {right}")
+    if sc.debrief:
+        console.print(f"\n[bold]What happened[/bold]\n{sc.debrief.rstrip()}")
+
+
+@scenario_app.command("abandon")
+def scenario_abandon(
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """Give up and see the answer. The node stays broken so you can poke at it."""
+    if not yes:
+        typer.confirm("Give up and show the answer?", abort=True)
+    with _session(audit=False) as ses:
+        sc = _active(ses.tx)
+        rows = list(ses.node.faults)
+        scenarios.end(ses.tx)
+    console.print(f"[bold]{sc.title}[/bold]: answer\n")
+    t = Table("Fault", "Target", "State", "Fixed by")
+    for f in rows:
+        state = "fixed" if f.resolved else "still broken"
+        t.add_row(f.type, f.target, state, ", ".join(f.fixed_by))
+    if rows:
+        console.print(t)
+    if sc.root_cause:
+        console.print(f"Root cause: {sc.root_cause.choices[sc.root_cause.answer - 1]}")
+    if sc.debrief:
+        console.print(f"\n{sc.debrief.rstrip()}")
 
 
 if __name__ == "__main__":

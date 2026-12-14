@@ -1,0 +1,32 @@
+id: warm-cpu1
+title: CPU1 runs hot, CPU0 is fine
+difficulty: hard
+brief: |
+  TICKET 4588  node01  P3
+  Opened by: monitoring
+
+  node01 CPU1 temperature has been climbing for the last couple of hours and
+  it started throttling. CPU0 looks normal. Room temp is normal and the
+  neighbors in the rack are fine. Find out why.
+elapsed: 2h
+events:
+  - at: 15m
+    fault: {type: coolant_flow_low, target: CPU1_PLATE, params: {tau_s: 600}}
+evidence: [sensors, journal]
+root_cause:
+  choices:
+    - thermal paste dried out on CPU1
+    - the rear quick disconnect is half seated
+    - the CPU1 cold plate is clogged
+    - the inlet temp sensor is reading wrong
+  answer: 3
+hints:
+  - If the whole loop were starved, which sensors would move? Do they?
+  - Compare CPU0 and CPU1, and look at the coolant monitor (flow and pressure).
+  - A half-seated quick disconnect starves both CPUs. Only one is hot.
+debrief: |
+  Only CPU1 heats up and the loop flow drops a bit but doesn't fall off a
+  cliff. A restriction at the rear quick disconnect would starve the whole
+  loop and both CPUs would climb. One hot CPU with the loop mostly fine points
+  at that CPU's cold plate. Reseating the QD is a common first guess here and
+  costs points because the evidence was already against it.

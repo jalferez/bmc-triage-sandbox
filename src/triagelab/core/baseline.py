@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from importlib import resources
 from pathlib import Path
 
@@ -24,10 +24,12 @@ def load_baseline(path: Path | None = None) -> NodeState:
     return NodeState.model_validate(yaml.safe_load(text))
 
 
-def initialize(store: Store, baseline: NodeState | None = None) -> NodeState:
+def initialize(
+    store: Store, baseline: NodeState | None = None, now: datetime | None = None
+) -> NodeState:
     # fake some history: BMC up 1h ago, host powered on 50 min ago
     node = (baseline or load_baseline()).model_copy(deep=True)
-    now = clock.now()
+    now = now or clock.now()
     bmc_at = now - timedelta(hours=1)
     boot_at = now - timedelta(minutes=50)
 
