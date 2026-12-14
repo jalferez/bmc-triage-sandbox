@@ -26,3 +26,7 @@ jobs:
           lab scenario start nic-x8 -y
           lab scenario status
           lab scenario abandon -y
+          lab serve --port 8000 &
+          sleep 3
+          curl -sf -u admin:admin http://127.0.0.1:8000/redfish/v1/Systems/1 > /dev/null
+          kill %1

@@ -454,9 +454,7 @@ def lsblk(env: Env, args: list[str]) -> int:
 
 # nvme-cli
 
-NVME_SN = "SBX4N0A13579"
-NVME_MODEL = "Sandbox NV-4 3.84TB"
-NVME_FW = "1.2.0"
+from triagelab.core.hwerrors import NVME_FW, NVME_MODEL, NVME_SN  # noqa: E402
 
 
 def nvme(env: Env, args: list[str]) -> int:

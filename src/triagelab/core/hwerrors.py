@@ -10,6 +10,12 @@ from __future__ import annotations
 
 import random
 
+# the one NVMe drive, as nvme-cli and Redfish both report it
+NVME_SN = "SBX4N0A13579"
+NVME_MODEL = "Sandbox NV-4 3.84TB"
+NVME_FW = "1.2.0"
+NVME_BYTES = 3_840_755_982_336
+
 # memory
 
 

@@ -43,19 +43,24 @@ Work in progress. What works right now:
   drive dropping off the bus
 - real log formats for those failures: EDAC, MCE, BERT, nvme timeouts, ext4
   going read-only, PMBus status bits, IPMI SEL event types
+- a Redfish API (`lab serve`): Systems, Chassis, Managers, sensors with
+  thresholds, PSUs, leak detectors, PCIe devices, memory ECC counts, the SEL,
+  power and boot override actions, session tokens and roles. Same node as the
+  consoles, so a fault shows up in both
 - scenarios: practice tickets with a brief, hints, a root cause question and a
   grade based on what you actually did (did you read the SEL first, did you
   swap parts until it worked, did you pull something with the power on)
 
 Coming next:
 
-- Redfish style REST API (FastAPI)
+- Redfish event subscriptions and firmware update
 - more scenarios (BMC firmware update gone wrong, CMOS battery, PCIe fatal errors)
 
 Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md).
 First ticket, step by step: [docs/TUTORIAL.md](docs/TUTORIAL.md).
 Scenarios and how grading works: [docs/SCENARIOS.md](docs/SCENARIOS.md).
 Learning the firmware side: [docs/UEFI.md](docs/UEFI.md).
+Redfish with curl: [docs/REDFISH.md](docs/REDFISH.md).
 
 ## Setup (Linux or WSL)
 
@@ -151,7 +156,7 @@ ipmitool sdr elist
 ipmitool sel elist
 ipmitool chassis status
 ipmitool chassis power cycle
-ipmitool sol activate    # jump to the host's console, Ctrl+C to come back
+ipmitool sol activate    # jump to the host's console, exit (or Ctrl+C before login) to come back
 i2cdetect -l
 i2cdetect -y 3
 i2cget -y -f 3 0x48 0x00
@@ -173,6 +178,14 @@ efibootmgr -v
 systemctl reboot --firmware-setup    # next boot stops in Setup
 ipmitool sel list
 reboot
+```
+
+The BMC's Redfish API (run it in its own terminal):
+
+```bash
+lab serve                                   # http://127.0.0.1:8000
+curl -s -u admin:admin localhost:8000/redfish/v1/Systems/1
+curl -s -u admin:admin localhost:8000/redfish/v1/Managers/1/LogServices/SEL/Entries
 ```
 
 Things you can do from outside, like a tech standing at the rack:
@@ -216,8 +229,9 @@ src/triagelab/core/   models, storage, sim, faults, actions, boot logs, scenario
 src/triagelab/cli/    the lab command
 src/triagelab/console/ serial consoles, boot output, login, shells, Setup, UEFI shell
 src/triagelab/tools/  mock ipmitool, i2c tools, lspci, dmesg, journalctl
+src/triagelab/redfish/ Redfish service (FastAPI) and the resources it serves
 src/triagelab/data/   baseline node definition and scenarios (yaml)
-docs/                 command reference, scenarios, UEFI guide, POST codes
+docs/                 command reference, scenarios, Redfish, UEFI guide, POST codes
 tests/
 ```
 

@@ -196,7 +196,7 @@ def _sol_activate(env: Env) -> int:
         return 1
     from triagelab.console.console import open_console
 
-    print("[SOL Session operational.  Use ~. to quit]")
+    print("[SOL Session operational.  Type exit to quit, or Ctrl+C before you log in]")
     try:
         open_console(env.store, "host", via_sol=True)
     finally:

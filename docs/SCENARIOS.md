@@ -131,6 +131,24 @@ Type `exit` (or Ctrl+D) to leave.
 
 Type `exit` (or Ctrl+D) to leave.
 
+### Over Redfish (`lab serve`, login `admin` / `admin`)
+
+Run `lab serve` in a second terminal and curl it from another. Reads count as
+evidence the same way the tools do (see the table under grading). Paths are
+under `http://localhost:8000/redfish/v1`:
+
+| Path | Same idea as |
+|---|---|
+| `Managers/1/LogServices/SEL/Entries` | `ipmitool sel elist` |
+| `Chassis/1/Sensors/<id>` | `ipmitool sensor` (thresholds included) |
+| `Chassis/1/PowerSubsystem/PowerSupplies/PSU1` | PSU status in `sdr` |
+| `Chassis/1/ThermalSubsystem/LeakDetection/LeakDetectors` | leak sensors in `sdr` |
+| `Systems/1/PCIeDevices/<slot>` | `lspci -vv` link width |
+| `Systems/1/Memory/<slot>/MemoryMetrics` | `edac-util -v` |
+| `Systems/1/Actions/ComputerSystem.Reset` (POST) | `ipmitool chassis power ...` |
+
+Full walkthrough with curl: [REDFISH.md](REDFISH.md).
+
 ### During host boot (on `lab console host`)
 
 | Key | Goes to |
@@ -203,6 +221,11 @@ to look at the PCIe link. What counts for each kind:
 | `i2c` | `i2cdetect`, `i2cget`, `i2cdump` |
 | `firmware` | `efibootmgr`, `lsblk`, opening Setup or the Boot Manager, any UEFI shell command |
 | `chassis` | `ipmitool chassis ...`, `ipmitool power ...` |
+
+Redfish reads count too: the SEL entries for `sel`, `Sensors` /
+`PowerSubsystem` / `ThermalSubsystem` for `sensors`, `PCIeDevices` for `pcie`,
+`Storage` for `firmware`, `Systems/1` or `Chassis/1` for `chassis`. A Redfish
+`LogService.ClearLog` counts as clearing the SEL.
 
 The verdict at the top: 90 and up is a clean fix, 70 and up is fixed with some
 mess, anything lower is fixed the hard way. Not fixed is not fixed.

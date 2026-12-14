@@ -294,6 +294,8 @@ def evidence_of(channel: str, command: str) -> set[str]:
         if command.startswith("uefi> pci"):
             out.add("pcie")
         return out
+    if channel == "redfish":
+        return _redfish_evidence(command)
     if channel not in TOOL_CHANNELS:
         return out
     words = _words(command)
@@ -322,7 +324,35 @@ def evidence_of(channel: str, command: str) -> set[str]:
     return out
 
 
+# Redfish paths -> the same evidence groups as the matching tool
+_REDFISH_PATHS = [
+    ("/LogServices/SEL", "sel"),
+    ("/LogServices/Journal", "journal"),
+    ("/Sensors", "sensors"),
+    ("/PowerSubsystem", "sensors"),
+    ("/ThermalSubsystem", "sensors"),
+    ("/PCIeDevices", "pcie"),
+    ("/Storage", "firmware"),
+]
+_REDFISH_CHASSIS = ("/redfish/v1/Systems/1", "/redfish/v1/Chassis/1")
+
+
+def _redfish_evidence(command: str) -> set[str]:
+    # command is "GET /redfish/v1/..." as the Redfish service audits it
+    method, _, path = command.partition(" ")
+    if method != "GET":
+        return set()
+    if path.rstrip("/") in _REDFISH_CHASSIS:
+        return {"chassis"}
+    return {group for part, group in _REDFISH_PATHS if part in path}
+
+
 def is_sel_clear(channel: str, command: str) -> bool:
+    if channel == "redfish":
+        return (
+            command.startswith("POST ")
+            and "/LogServices/SEL/Actions/LogService.ClearLog" in command
+        )
     if channel not in TOOL_CHANNELS:
         return False
     words = _words(command)
