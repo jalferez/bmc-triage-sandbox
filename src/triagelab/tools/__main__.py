@@ -6,7 +6,7 @@ import sys
 
 from triagelab.core.actions import ActionError
 from triagelab.core.store import Store, StoreNotInitialized
-from triagelab.tools import hosttools, i2c, ipmi
+from triagelab.tools import curl, hosttools, i2c, ipmi
 from triagelab.tools.common import DISCONNECT, Disconnected, Env, Usage
 
 TOOLS = {
@@ -17,6 +17,7 @@ TOOLS = {
         "i2cset": i2c.i2cset,
         "i2cdump": i2c.i2cdump,
         "journalctl": hosttools.journalctl,
+        "curl": curl.curl,
         "reboot": hosttools.bmc_reboot,
     },
     "host": {

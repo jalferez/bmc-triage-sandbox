@@ -1,104 +1,154 @@
 # Redfish
 
-Most BMCs you'll touch these days talk Redfish: a REST API over HTTPS with JSON
-bodies, standardized by the DMTF. Fleet tools, provisioning systems and
-monitoring all go through it instead of ipmitool. The sandbox BMC has one too.
+Redfish is the BMC's REST API: JSON over HTTPS, standardized by the DMTF. On
+the job you log into the BMC and curl it. GET to read something, POST to do
+something (reset, clear a log), PATCH to change a setting. What comes back
+tells you what the thing is (name, model, firmware version), how healthy it
+is, and how it rolls up into the overall health of the system.
 
-It runs on top of the same node as everything else. A degraded NIC shows up
-in `lspci` and in `/redfish/v1/Systems/1/PCIeDevices/SLOT2`. A reset you POST shows up
-in the SEL and on `lab console host`. The schemas and property names follow
-the public DMTF Redfish schemas with no vendor (OEM) extensions, so what you
-learn here carries over to a real BMC.
+The sandbox BMC works the same way. Log in, then curl `https://localhost`:
 
-## Starting it
-
-```bash
-lab serve                      # http://127.0.0.1:8000, Ctrl+C to stop
-lab serve --port 8080
-lab serve --host 0.0.0.0       # reachable from other machines too
+```
+$ lab console bmc
+sbx-bmc login: admin
+Password: admin
+root@sbx-bmc:~# curl -k -u admin:admin https://localhost/redfish/v1/Systems/1
+{
+    "@odata.id": "/redfish/v1/Systems/1",
+    "@odata.type": "#ComputerSystem.v1_20_0.ComputerSystem",
+    "Id": "1",
+    "Name": "node01",
+    ...
+    "BiosVersion": "...",
+    "PowerState": "On",
+    "Status": {
+        "State": "Enabled",
+        "Health": "OK"
+    },
+    ...
 ```
 
-Leave it running in its own terminal and use curl from another one. On WSL you
-can also open `http://localhost:8000/redfish/v1/` in your Windows browser.
+It runs on the same node as everything else. A NIC stuck at x8 shows up in
+`lspci` on the host and in `/redfish/v1/Systems/1/PCIeDevices/SLOT2` here. A
+reset you POST lands in the SEL and you'll see the host reboot on its
+console. Schemas and property names follow the public DMTF Redfish schemas
+(no vendor OEM sections), so the same calls work on a real BMC.
 
-Login is the BMC user table, same as `ipmitool user list`: **admin / admin**.
+## The curl flags you'll use
 
-The real thing is HTTPS on port 443 with a self-signed cert, so on real
-hardware you'd add `-k` to curl. This one is plain HTTP on 8000 so there's
-nothing to set up.
+| Flag | Why |
+|---|---|
+| `-k` | The BMC has a self-signed cert. Without `-k` curl refuses: `curl: (60) SSL certificate problem: self-signed certificate` |
+| `-u admin:admin` | BMC user and password (same user table as `ipmitool user list`). `-u admin` alone prompts for the password |
+| `-s` | Hide the progress meter and errors |
+| `-X POST` / `-X PATCH` / `-X DELETE` | The method. Default is GET (or POST when you pass `-d`) |
+| `-H 'Content-Type: application/json'` | Tell the BMC the body is JSON. Use it with every POST/PATCH |
+| `-d '{...}'` | The request body. `-d @file.json` reads it from a file |
+| `-i` | Show the response headers too (status code, `X-Auth-Token`, `Location`) |
+| `-v` | Show the whole conversation, request and response headers |
+| `-f` | Print nothing and exit 22 on an HTTP error (handy in scripts) |
 
-`/docs` on the same port is an API browser that lists every route.
+Flags bundle like real curl: `-sku admin:admin` is `-s -k -u admin:admin`.
 
-## A few habits that make curl nicer
+Where it answers: `https://localhost`, `https://127.0.0.1`, or the BMC's own IP
+(`https://192.0.2.10`, see `ipmitool lan print 1`). Port 80 (`http://`) is
+closed, like most BMCs.
+
+Put the URL in single quotes when it has a `$` in it (`'...?$top=5'`),
+otherwise bash eats `$top`.
+
+Save some typing:
 
 ```bash
-export RF=http://localhost:8000/redfish/v1
-rf() { curl -s -u admin:admin "$@" | python3 -m json.tool; }
-
+RF=https://localhost/redfish/v1
+alias rf='curl -sk -u admin:admin'
 rf $RF/Systems/1
 ```
 
-`jq` is nicer than `python3 -m json.tool` if you have it (`sudo apt install jq`):
-
-```bash
-curl -s -u admin:admin $RF/Systems/1 | jq '.PowerState, .Status, .Boot'
-```
-
-All the examples below use `rf` and `$RF`.
+The examples below use those two.
 
 ## How it's laid out
 
 ```
 /redfish/v1/                              service root (no login needed)
-├── Systems/1                             the host: power, boot, health rollup
+├── Systems/1                             the host: power, boot, overall health
 │   ├── Processors/CPU0, CPU1
 │   ├── Memory/DIMM_A1 ... DIMM_B4         each with /MemoryMetrics (ECC counts)
 │   ├── PCIeDevices/SLOT1..3, ...          link width and speed
 │   │   └── PCIeFunctions/0                vendor/device ids, class
 │   ├── Storage/1/Drives/0                 the NVMe drive
-│   └── Actions/ComputerSystem.Reset       power on/off/restart
+│   └── Actions/ComputerSystem.Reset       POST: power on/off/restart
 ├── Chassis/1                             the box: health, sensors, power, cooling
 │   ├── Sensors/<id>                       every analog sensor, with thresholds
 │   ├── PowerSubsystem/PowerSupplies/PSU1, PSU2   (+ /Metrics)
 │   └── ThermalSubsystem/LeakDetection/LeakDetectors/<id>
-├── Managers/1                            the BMC itself
+├── Managers/1                            the BMC itself: firmware version, network
 │   ├── NetworkProtocol, EthernetInterfaces/eth0
 │   ├── LogServices/SEL/Entries            the System Event Log
 │   ├── LogServices/Journal/Entries        BMC daemon events
-│   └── Actions/Manager.Reset              reboot the BMC
-├── SessionService/Sessions               log in with a token instead of a password
+│   └── Actions/Manager.Reset              POST: reboot the BMC
+├── SessionService/Sessions               log in once, get a token
 └── AccountService/Accounts               BMC users
 ```
 
-Every resource has an `@odata.id` (its own path) and links to its children.
-You can start at the root and click your way through. That's what Redfish
-clients do: they don't hardcode paths, they follow links.
+Every resource has an `@odata.id` (its own path) and links to its children,
+so you can start at the root and follow the links down. Collections list
+their children under `Members`.
+
+## Reading the output
+
+Most resources carry the same few things:
+
+| Property | What it tells you |
+|---|---|
+| `Id`, `Name` | What it is |
+| `Manufacturer`, `Model`, `SerialNumber`, `PartNumber` | The part, for the RMA |
+| `FirmwareVersion` / `BiosVersion` | Firmware it runs |
+| `Status.State` | `Enabled`, `Absent` (not there), `StandbyOffline`, `UnavailableOffline` (there but not answering) |
+| `Status.Health` | This part alone: `OK`, `Warning`, `Critical` |
+| `Status.HealthRollup` | This part and everything under it |
+
+`Systems/1` and `Chassis/1` health is the rollup for the whole box, so that's
+the first thing to check. If it says Warning or Critical, walk down the tree
+until you find the part that says so.
+
+The output is long. `grep` the bits you want:
+
+```bash
+rf $RF/Systems/1 | grep -E '"(Name|PowerState|Health|HealthRollup|BiosVersion)"'
+rf $RF/Managers/1 | grep -E '"(Name|Model|FirmwareVersion|Health)"'
+```
 
 ## Exercises
 
-These work on a fresh node (`lab reset -y`) unless they say otherwise.
+These work on a fresh node (`lab reset -y`) unless they say otherwise. All of
+them run inside `lab console bmc`.
 
 ### 1. Find your way around
 
 ```bash
-curl -s $RF/ | python3 -m json.tool     # no login needed for the root
+curl -k https://localhost/redfish/v1/          # the root needs no login
 rf $RF/Systems
 rf $RF/Systems/1
+rf $RF/Managers/1
 ```
 
-Look at `PowerState`, `Status.Health`, `BootProgress.LastState` and
-`MemorySummary`. `Status.Health` on Systems/1 is a rollup: if any DIMM, CPU
-or PCIe device is unhappy it goes to Warning or Critical.
+On Systems/1 look at `PowerState`, `Status`, `BootProgress.LastState` and
+`MemorySummary`. On Managers/1, `FirmwareVersion` is the BMC firmware.
 
-Try without the password:
+Now leave out the password, and then the `-k`:
 
 ```bash
-curl -si $RF/Systems/1 | head -20
+curl -k https://localhost/redfish/v1/Systems/1
+curl https://localhost/redfish/v1/Systems/1
 ```
 
-You get a 401 and a Redfish error body. Every error looks like that: an
-`error.code` and a list of `@Message.ExtendedInfo` with a `MessageId` from
-the Base registry, the message, and what to do about it.
+The first gets a Redfish error back. Every error looks like that: an
+`error.code`, and an `@Message.ExtendedInfo` list with a `MessageId` from the
+Base registry, the message, and a `Resolution`. The second never reaches the
+BMC: curl stops at the certificate.
+
+Add `-i` to see the HTTP status (`401 Unauthorized`) and the headers.
 
 ### 2. Sensors and thresholds
 
@@ -109,18 +159,19 @@ rf $RF/Chassis/1/Sensors/coolant_flow
 ```
 
 `Thresholds` is the same thing `ipmitool sensor` shows as lnc/lcr/unc/ucr/unr,
-just with Redfish names:
+with Redfish names:
 
 | ipmitool | Redfish |
 |---|---|
 | lnr / lcr / lnc | LowerFatal / LowerCritical / LowerCaution |
 | unc / ucr / unr | UpperCaution / UpperCritical / UpperFatal |
 
-Every sensor in one go:
+Every sensor in one go (top-level properties are indented 4 spaces, which
+keeps the threshold `Reading`s out):
 
 ```bash
-for s in $(curl -s -u admin:admin $RF/Chassis/1/Sensors | jq -r '.Members[]."@odata.id"'); do
-  curl -s -u admin:admin http://localhost:8000$s | jq -r '"\(.Id)\t\(.Reading) \(.ReadingUnits)\t\(.Status.Health)"'
+for s in $(rf $RF/Chassis/1/Sensors | grep -o '/redfish/v1/Chassis/1/Sensors/[a-z0-9_]*'); do
+  rf https://localhost$s | grep -E '^    "(Id|Reading)"|"Health"' | tr -d '\n '; echo
 done
 ```
 
@@ -130,11 +181,11 @@ done
 rf $RF/Managers/1/LogServices/SEL
 rf "$RF/Managers/1/LogServices/SEL/Entries?\$top=5"
 rf "$RF/Managers/1/LogServices/SEL/Entries?\$skip=5"
+rf $RF/Managers/1/LogServices/SEL/Entries/12
 ```
 
 Same entries as `ipmitool sel elist`. `Members@odata.count` is the total. If
 there are more than you asked for, `Members@odata.nextLink` is the next page.
-Note the `\$` so the shell leaves `$top` alone.
 
 ### 4. Power
 
@@ -148,12 +199,13 @@ rf -X POST $RF/Systems/1/Actions/ComputerSystem.Reset \
 
 `ResetType` can be `On`, `ForceOff`, `GracefulShutdown`, `GracefulRestart`,
 `ForceRestart` or `PowerCycle`. Systems/1 lists them under
-`Actions."#ComputerSystem.Reset"."ResetType@Redfish.AllowableValues"`.
+`"ResetType@Redfish.AllowableValues"`, which is where you look on a BMC you
+don't know.
 
-Try something that can't work right now, like `ForceOff` twice. You get a 409
-with the reason. Try `{"ResetType": "Sideways"}` for a 400.
+Try `ForceOff` twice: the second one gets a 409 with the reason. Try
+`{"ResetType": "Sideways"}` for a 400.
 
-Open `lab console host` after an `On` and you'll see it boot.
+Then `ipmitool sel elist | tail` shows the power events from your POSTs.
 
 ### 5. Boot override and the locator LED
 
@@ -162,42 +214,42 @@ Next boot from the network, once:
 ```bash
 rf -X PATCH $RF/Systems/1 -H 'Content-Type: application/json' \
    -d '{"Boot": {"BootSourceOverrideTarget": "Pxe", "BootSourceOverrideEnabled": "Once"}}'
+ipmitool chassis bootparam get 5
 ```
 
-Same as `ipmitool chassis bootdev pxe`. Check with
-`ipmitool chassis bootparam get 5` on the BMC console: it's the same setting.
-`Continuous` makes it stick, `Disabled` clears it. `BiosSetup` stops in Setup
-on the next boot.
+Same setting `ipmitool chassis bootdev pxe` changes. `Continuous` makes it
+stick, `Disabled` clears it. `BiosSetup` stops in Setup on the next boot.
 
-`Boot.BootOrder` takes the UEFI entries as `["Boot0002", "Boot0000", ...]` and
-is the same list `efibootmgr` edits on the host.
+`Boot.BootOrder` takes UEFI entries, `["Boot0002", "Boot0000", ...]`, and is
+the same list `efibootmgr` edits on the host.
 
-Light up the locator so someone can find the box in the rack:
+Light the locator so someone can find the box in the rack:
 
 ```bash
 rf -X PATCH $RF/Systems/1 -H 'Content-Type: application/json' \
    -d '{"LocationIndicatorActive": true}'
 ```
 
-### 6. Tokens instead of passwords
+### 6. Session tokens
 
-Sending the password on every request is fine for curl. Real tools log in
-once and use a session token:
-
-```bash
-curl -si -X POST $RF/SessionService/Sessions -H 'Content-Type: application/json' \
-     -d '{"UserName": "admin", "Password": "admin"}' | grep -i -e x-auth-token -e location
-```
-
-Then send the token instead of `-u`:
+Tools that make a lot of calls log in once and use a token instead of sending
+the password every time:
 
 ```bash
-TOKEN=...    # from X-Auth-Token
-curl -s -H "X-Auth-Token: $TOKEN" $RF/Systems/1 | jq .PowerState
-curl -s -X DELETE -H "X-Auth-Token: $TOKEN" http://localhost:8000/redfish/v1/SessionService/Sessions/<id>
+curl -sk -i -X POST $RF/SessionService/Sessions -H 'Content-Type: application/json' \
+     -d '{"UserName": "admin", "Password": "admin"}'
 ```
 
-Sessions live as long as `lab serve` does.
+Grab `X-Auth-Token` and `Location` from the headers, then:
+
+```bash
+TOKEN=...
+curl -sk -H "X-Auth-Token: $TOKEN" $RF/Systems/1 | grep PowerState
+curl -sk -H "X-Auth-Token: $TOKEN" $RF/SessionService/Sessions
+curl -sk -H "X-Auth-Token: $TOKEN" -X DELETE https://localhost/redfish/v1/SessionService/Sessions/<id>
+```
+
+A BMC reboot drops every session, same as the real thing.
 
 ### 7. Users and roles
 
@@ -206,7 +258,7 @@ rf $RF/AccountService/Accounts
 rf $RF/AccountService/Accounts/3
 ```
 
-The IPMI privilege of each BMC user maps to a Redfish role:
+The IPMI privilege of each user maps to a Redfish role:
 
 | IPMI privilege | Redfish role | Can |
 |---|---|---|
@@ -218,8 +270,8 @@ Turn on the `operator` account and see what it can't do:
 
 ```bash
 rf -X PATCH $RF/AccountService/Accounts/3 -H 'Content-Type: application/json' -d '{"Enabled": true}'
-curl -s -u operator:operator1 -X POST $RF/Managers/1/Actions/Manager.Reset \
-     -H 'Content-Type: application/json' -d '{}' | jq .error.message
+curl -sk -u operator:operator1 -X POST $RF/Managers/1/Actions/Manager.Reset \
+     -H 'Content-Type: application/json' -d '{}'
 ```
 
 ### 8. Reboot the BMC
@@ -227,16 +279,16 @@ curl -s -u operator:operator1 -X POST $RF/Managers/1/Actions/Manager.Reset \
 ```bash
 rf -X POST $RF/Managers/1/Actions/Manager.Reset -H 'Content-Type: application/json' \
    -d '{"ResetType": "GracefulRestart"}'
-rf $RF/Systems/1
 ```
 
-For the next 30 seconds or so you get 503 with a `Retry-After` header, the
-same way a real BMC goes away while it reboots. The host keeps running.
+You're on the BMC you just rebooted, so your session drops with it. Wait
+about 30 seconds and `lab console bmc` again. The host keeps running the whole
+time.
 
 ## Using it on a ticket
 
-Everything you read through Redfish counts as evidence for the grader, same as
-the matching tool:
+Everything you read through Redfish counts as evidence for the grader, the
+same as the matching tool:
 
 | Redfish GET | Counts as |
 |---|---|
@@ -247,17 +299,17 @@ the matching tool:
 | `.../Storage...` | `firmware` (like `lsblk`) |
 | `/redfish/v1/Systems/1`, `/redfish/v1/Chassis/1` | `chassis` (like `ipmitool chassis status`) |
 
-And the rules cut both ways: POSTing `LogService.ClearLog` before you've read
-the SEL costs you the same 15 points as `ipmitool sel clear`.
+It cuts both ways: POSTing `LogService.ClearLog` before you've read the SEL
+costs the same 15 points as `ipmitool sel clear`.
 
-What to look at for the built-in scenarios (no spoilers on the cause):
+Where to look for the built-in scenarios (no spoilers on the cause):
 
 | Scenario | Worth a look |
 |---|---|
 | nic-x8 | `Systems/1/PCIeDevices/SLOT2`: `PCIeInterface.LanesInUse` vs `MaxLanes` |
 | leak-overnight, false-leak | `Chassis/1/ThermalSubsystem/LeakDetection/LeakDetectors`, the SEL |
-| inlet-sensor, warm-cpu1 | `Chassis/1/Sensors`, check `Reading` against `Thresholds` |
-| dimm-train, ecc-reboot | `Systems/1/Memory/<slot>` and `/MemoryMetrics` |
+| inlet-sensor, warm-cpu1 | `Chassis/1/Sensors`, `Reading` against `Thresholds` |
+| dimm-train, ecc-reboot | `Systems/1/Memory/<slot>` and its `/MemoryMetrics` |
 | psu-redundancy | `Chassis/1/PowerSubsystem/PowerSupplies/PSU1` and `PSU2`: `LineInputStatus` |
 | nvme-readonly | `Systems/1/Storage/1/Drives/0` and `Systems/1/PCIeDevices/SLOT1/PCIeFunctions/0` |
 | no-boot | `Systems/1`: `BootProgress`, `Boot.BootOrder` |
@@ -267,7 +319,7 @@ in your normal terminal.
 
 ## What's not there
 
-No HTTPS, no event subscriptions (`EventService`), no firmware update
+No event subscriptions (`EventService`), no firmware update
 (`UpdateService`), no virtual media, no OEM sections. One system, one chassis,
 one manager, all with Id `1`.
 
@@ -278,8 +330,16 @@ one manager, all with Id `1`.
 | 400 | `ActionParameterMissing`, `ActionParameterValueNotInList` | bad action body |
 | 400 | `PropertyUnknown`, `PropertyNotWritable`, `PropertyValueNotInList` | bad PATCH |
 | 400 | `MalformedJSON` | body isn't JSON |
-| 401 | `NoValidSession` | no login, wrong password, expired token |
+| 401 | `NoValidSession` | no login, wrong password, dead token |
 | 403 | `InsufficientPrivilege` | your role can't do that |
 | 404 | `ResourceNotFound` | no such path or id |
 | 409 | `OperationNotAllowed` | can't do that right now (already off, leak lockout...) |
-| 503 | `ServiceTemporarilyUnavailable` | BMC rebooting, or no node yet (`lab init`) |
+
+And from curl itself, before the BMC sees anything:
+
+| curl error | Means |
+|---|---|
+| `(60) SSL certificate problem: self-signed certificate` | add `-k` |
+| `(7) Failed to connect to localhost port 80` | use `https://`, not `http://` |
+| `(6) Could not resolve host` | typo in the host, use `localhost` |
+| `(22) The requested URL returned error: 404` | you used `-f` and the call failed |

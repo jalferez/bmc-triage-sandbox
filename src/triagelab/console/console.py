@@ -28,7 +28,16 @@ USERNAME = "host"
 PASSWORD = "host"
 
 TOOLS = {
-    "bmc": ["ipmitool", "i2cdetect", "i2cget", "i2cset", "i2cdump", "journalctl", "reboot"],
+    "bmc": [
+        "ipmitool",
+        "i2cdetect",
+        "i2cget",
+        "i2cset",
+        "i2cdump",
+        "journalctl",
+        "curl",
+        "reboot",
+    ],
     "host": [
         "nvme",
         "edac-util",
@@ -57,6 +66,7 @@ Sandbox BMC shell. Tools available here:
   i2cget | i2cset | i2cdump         read, write, dump chip registers (-f for UU chips)
   ipmitool sdr type "Cooling Device"   coolant loop and leak sensors
   journalctl [-b] [-n N] [-u UNIT] [-p err]
+  curl -k -u admin:admin https://localhost/redfish/v1/Systems/1   Redfish
   reboot                            reboots the BMC
 Full list: docs/COMMANDS.md in the repo.
 Type `exit` (or Ctrl+D) to log out and go back to your terminal.

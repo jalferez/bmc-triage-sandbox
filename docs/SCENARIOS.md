@@ -131,11 +131,11 @@ Type `exit` (or Ctrl+D) to leave.
 
 Type `exit` (or Ctrl+D) to leave.
 
-### Over Redfish (`lab serve`, login `admin` / `admin`)
+### Redfish (also inside the BMC)
 
-Run `lab serve` in a second terminal and curl it from another. Reads count as
-evidence the same way the tools do (see the table under grading). Paths are
-under `http://localhost:8000/redfish/v1`:
+Same BMC, same login, the API way. Every call is
+`curl -k -u admin:admin https://localhost/redfish/v1/<path>`, reads count as
+evidence the same way the tools do (see the table under grading):
 
 | Path | Same idea as |
 |---|---|
@@ -147,7 +147,7 @@ under `http://localhost:8000/redfish/v1`:
 | `Systems/1/Memory/<slot>/MemoryMetrics` | `edac-util -v` |
 | `Systems/1/Actions/ComputerSystem.Reset` (POST) | `ipmitool chassis power ...` |
 
-Full walkthrough with curl: [REDFISH.md](REDFISH.md).
+Full walkthrough: [REDFISH.md](REDFISH.md).
 
 ### During host boot (on `lab console host`)
 

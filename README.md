@@ -43,10 +43,10 @@ Work in progress. What works right now:
   drive dropping off the bus
 - real log formats for those failures: EDAC, MCE, BERT, nvme timeouts, ext4
   going read-only, PMBus status bits, IPMI SEL event types
-- a Redfish API (`lab serve`): Systems, Chassis, Managers, sensors with
-  thresholds, PSUs, leak detectors, PCIe devices, memory ECC counts, the SEL,
-  power and boot override actions, session tokens and roles. Same node as the
-  consoles, so a fault shows up in both
+- Redfish on the BMC, through `curl` in the BMC shell: Systems, Chassis,
+  Managers, sensors with thresholds, PSUs, leak detectors, PCIe devices,
+  memory ECC counts, the SEL, power and boot override actions, session tokens
+  and roles. Same node as ipmitool, so a fault shows up in both
 - scenarios: practice tickets with a brief, hints, a root cause question and a
   grade based on what you actually did (did you read the SEL first, did you
   swap parts until it worked, did you pull something with the power on)
@@ -165,6 +165,8 @@ ipmitool fru print 0
 ipmitool power status
 ipmitool sdr type "Cooling Device"   # coolant loop and leak sensors
 journalctl -p err
+curl -k -u admin:admin https://localhost/redfish/v1/Systems/1           # Redfish
+curl -k -u admin:admin https://localhost/redfish/v1/Managers/1/LogServices/SEL/Entries
 reboot
 ```
 
@@ -178,14 +180,6 @@ efibootmgr -v
 systemctl reboot --firmware-setup    # next boot stops in Setup
 ipmitool sel list
 reboot
-```
-
-The BMC's Redfish API (run it in its own terminal):
-
-```bash
-lab serve                                   # http://127.0.0.1:8000
-curl -s -u admin:admin localhost:8000/redfish/v1/Systems/1
-curl -s -u admin:admin localhost:8000/redfish/v1/Managers/1/LogServices/SEL/Entries
 ```
 
 Things you can do from outside, like a tech standing at the rack:
@@ -229,7 +223,7 @@ src/triagelab/core/   models, storage, sim, faults, actions, boot logs, scenario
 src/triagelab/cli/    the lab command
 src/triagelab/console/ serial consoles, boot output, login, shells, Setup, UEFI shell
 src/triagelab/tools/  mock ipmitool, i2c tools, lspci, dmesg, journalctl
-src/triagelab/redfish/ Redfish service (FastAPI) and the resources it serves
+src/triagelab/redfish/ the BMC's Redfish service (what curl on the BMC talks to)
 src/triagelab/data/   baseline node definition and scenarios (yaml)
 docs/                 command reference, scenarios, Redfish, UEFI guide, POST codes
 tests/

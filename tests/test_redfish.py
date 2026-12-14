@@ -1,4 +1,7 @@
-import warnings
+import base64
+import json
+import shlex
+from urllib.parse import urlencode
 
 import pytest
 from typer.testing import CliRunner
@@ -6,20 +9,70 @@ from typer.testing import CliRunner
 from triagelab.cli.main import app
 from triagelab.core import scenarios
 from triagelab.core.runtime import session
-from triagelab.redfish.app import create_app
-
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore")  # starlette nags about httpx versions
-    from fastapi.testclient import TestClient
+from triagelab.redfish import client as rf
+from triagelab.tools.__main__ import run
 
 ADMIN = ("admin", "admin")
 runner = CliRunner()
 V1 = "/redfish/v1"
 
 
+class Headers(dict):
+    def __getitem__(self, key):
+        return super().__getitem__(key.lower())
+
+    def __contains__(self, key):
+        return super().__contains__(key.lower())
+
+
+class Reply:
+    def __init__(self, res: rf.Response) -> None:
+        self.status_code = res.status
+        self.headers = Headers((k.lower(), v) for k, v in res.headers)
+        self.text = res.body.decode()
+
+    def json(self):
+        return json.loads(self.text)
+
+
+class Client:
+    """Just enough of a requests-style client on top of redfish.client."""
+
+    def __init__(self, store) -> None:
+        self.store = store
+
+    def request(self, method, path, auth=None, headers=None, json=None, params=None):
+        hdrs = list((headers or {}).items())
+        if auth:
+            blob = base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode()
+            hdrs.append(("Authorization", f"Basic {blob}"))
+        body = b""
+        if json is not None:
+            body = _dumps(json).encode()
+            hdrs.append(("Content-Type", "application/json"))
+        if params:
+            path += "?" + urlencode(params, safe="$")
+        return Reply(rf.request(self.store, method, path, hdrs, body))
+
+    def get(self, path, **kw):
+        return self.request("GET", path, **kw)
+
+    def post(self, path, **kw):
+        return self.request("POST", path, **kw)
+
+    def patch(self, path, **kw):
+        return self.request("PATCH", path, **kw)
+
+    def delete(self, path, **kw):
+        return self.request("DELETE", path, **kw)
+
+
+_dumps = json.dumps
+
+
 @pytest.fixture
 def client(node_store):
-    return TestClient(create_app(node_store))
+    return Client(node_store)
 
 
 def lab(*args):
@@ -269,7 +322,7 @@ def test_bmc_reset_makes_the_service_go_away_for_a_bit(client, clk):
 
 
 def test_not_initialized(store):
-    c = TestClient(create_app(store))
+    c = Client(store)
     res = c.get(f"{V1}/")
     assert res.status_code == 503
     assert "lab init" in res.json()["error"]["message"]
@@ -306,3 +359,97 @@ def test_nic_ticket_worked_over_redfish_only(client, node_store, clk):
     nic = get(client, f"{V1}/Systems/1/PCIeDevices/SLOT2").json()
     assert nic["PCIeInterface"]["LanesInUse"] == 16
     assert "Clean fix: 100/100" in submit("--cause", "2")
+
+
+# curl on the BMC
+
+
+@pytest.fixture
+def bmc(node_store, capsys, monkeypatch):
+    monkeypatch.setenv("TRIAGELAB_FAST", "1")
+
+    def _run(line):
+        parts = shlex.split(line)
+        code = run("bmc", parts[0], parts[1:], store=node_store)
+        out = capsys.readouterr()
+        return code, out.out, out.err
+
+    return _run
+
+
+URL = "https://localhost/redfish/v1"
+
+
+def test_curl_needs_k_for_the_self_signed_cert(bmc):
+    code, out, err = bmc(f"curl -u admin:admin {URL}/Systems/1")
+    assert code == 60
+    assert "self-signed certificate" in err
+    code, out, err = bmc(f"curl -s -u admin:admin {URL}/Systems/1")
+    assert (code, out, err) == (60, "", "")
+
+
+def test_curl_reads_pretty_json(bmc):
+    code, out, err = bmc(f"curl -k -u admin:admin {URL}/Systems/1")
+    assert code == 0
+    assert '\n    "PowerState": "On",' in out  # indented like a BMC sends it
+    assert json.loads(out)["Status"]["Health"] == "OK"
+    # bundled flags and the BMC's own IP work too
+    code, out, _ = bmc("curl -sku admin:admin https://192.0.2.10/redfish/v1/Chassis/1")
+    assert json.loads(out)["Id"] == "1"
+
+
+def test_curl_post_patch_and_headers(bmc, node_store):
+    reset = f"{URL}/Systems/1/Actions/ComputerSystem.Reset"
+    code, out, _ = bmc(
+        f"curl -sk -u admin:admin -X POST {reset} "
+        "-H 'Content-Type: application/json' -d '{\"ResetType\": \"ForceOff\"}'"
+    )
+    assert "Base.1.16.0.Success" in out
+    with session(node_store) as s:
+        assert s.node.system.power_state.value == "Off"
+    code, out, _ = bmc(
+        f"curl -ski -u admin:admin -X PATCH {URL}/Systems/1 "
+        '--json \'{"Boot": {"BootSourceOverrideTarget": "BiosSetup"}}\''
+    )
+    assert out.startswith("HTTP/1.1 200 OK\r\n")
+    assert "OData-Version: 4.0" in out
+    with session(node_store) as s:
+        assert s.node.system.boot_override == "bios"
+
+
+def test_curl_errors_and_fail_flag(bmc):
+    code, out, _ = bmc(f"curl -sk {URL}/Systems/1")
+    assert code == 0 and "NoValidSession" in out
+    code, out, err = bmc(f"curl -skf {URL}/Systems/1")
+    assert (code, out) == (22, "")
+    code, _, err = bmc("curl -k http://localhost/redfish/v1")
+    assert code == 7 and "port 80" in err
+    code, _, err = bmc("curl -k https://example.com/")
+    assert code == 6
+    code, _, err = bmc(f"curl --bogus {URL}")
+    assert code == 1 and "is unknown" in err
+
+
+def test_curl_token_survives_between_commands(bmc, clk):
+    login = (
+        f"curl -sk -i -X POST {URL}/SessionService/Sessions -H 'Content-Type: application/json' "
+        '-d \'{"UserName": "admin", "Password": "admin"}\''
+    )
+    code, out, _ = bmc(login)
+    token = next(ln.split(": ")[1] for ln in out.split("\r\n") if ln.startswith("X-Auth-Token"))
+    code, out, _ = bmc(f"curl -sk -H 'X-Auth-Token: {token}' {URL}/Systems/1")
+    assert json.loads(out)["Id"] == "1"
+    # a BMC reboot drops every session
+    bmc(f"curl -sk -u admin:admin -X POST {URL}/Managers/1/Actions/Manager.Reset -d '{{}}'")
+    clk.advance(300)
+    code, out, _ = bmc(f"curl -sk -H 'X-Auth-Token: {token}' {URL}/Systems/1")
+    assert "NoValidSession" in out
+
+
+def test_curl_counts_as_evidence(bmc, node_store):
+    bmc(f"curl -sk -u admin:admin {URL}/Managers/1/LogServices/SEL/Entries")
+    with node_store.transaction() as tx:
+        audit = tx.list_audit()
+    assert ("redfish", "GET /redfish/v1/Managers/1/LogServices/SEL/Entries") in [
+        (ch, cmd) for _, ch, cmd in audit
+    ]

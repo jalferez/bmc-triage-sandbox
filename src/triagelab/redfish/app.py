@@ -1,12 +1,15 @@
-"""The BMC's Redfish service, served by `lab serve`.
+"""The BMC's Redfish service. You reach it with curl from the BMC shell.
 
-Every request opens the node the same way the BMC tools do: load, tick the
-sim to now, write an audit row on the "redfish" channel, save. So the grader
-sees curl the same way it sees ipmitool.
+There's no web server: `curl` on the BMC hands the request straight to this
+app (see client.py). Every request opens the node the same way the BMC tools
+do: load, tick the sim to now, write an audit row on the "redfish" channel,
+save. So the grader sees Redfish calls the same way it sees ipmitool.
 
 Auth works like a real BMC: HTTP Basic with a BMC user, or a session token
 from POST /redfish/v1/SessionService/Sessions sent back as X-Auth-Token.
-The service root, /odata and $metadata are open, everything else needs a login.
+Tokens are kept in the node database (each curl is its own process) and die
+when the BMC reboots. The service root, /odata and $metadata are open,
+everything else needs a login.
 """
 
 from __future__ import annotations
@@ -41,6 +44,12 @@ CONFIGURE_COMPONENTS = "Operator"
 CONFIGURE_MANAGER = "Administrator"
 
 
+class PrettyJSON(JSONResponse):
+    # BMCs send Redfish JSON indented, which is why curl output is readable as is
+    def render(self, content: Any) -> bytes:
+        return (json.dumps(content, indent=4, ensure_ascii=False) + "\n").encode()
+
+
 @dataclass
 class Caller:
     user: IpmiUser
@@ -48,10 +57,19 @@ class Caller:
     session_id: str | None = None
 
 
-@dataclass
-class _Token:
-    session_id: str
-    user_name: str
+# session tokens: {token: {"id": ..., "user": ..., "boot": ...}} in the meta table
+TOKENS = "redfish_sessions"
+
+
+def load_tokens(s: Session) -> dict[str, dict]:
+    raw = json.loads(s.tx.get_meta(TOKENS, "{}") or "{}")
+    boot = str(s.node.manager.booted_at)
+    # a BMC reboot drops every session
+    return {k: v for k, v in raw.items() if v.get("boot") == boot}
+
+
+def save_tokens(s: Session, tokens: dict[str, dict]) -> None:
+    s.tx.set_meta(TOKENS, json.dumps(tokens))
 
 
 # auth
@@ -74,14 +92,14 @@ def _no_session() -> RedfishError:
     return RedfishError(401, "NoValidSession")
 
 
-def authenticate(request: Request, node: NodeState) -> Caller:
-    tokens: dict[str, _Token] = request.app.state.tokens
+def authenticate(request: Request, s: Session) -> Caller:
+    node = s.node
     if token := request.headers.get("x-auth-token"):
-        t = tokens.get(token)
-        u = _user(node, t.user_name) if t else None
+        t = load_tokens(s).get(token)
+        u = _user(node, t["user"]) if t else None
         if t is None or u is None or u.privilege not in r.ROLE:
             raise _no_session()
-        return Caller(u, r.ROLE[u.privilege], t.session_id)
+        return Caller(u, r.ROLE[u.privilege], t["id"])
 
     header = request.headers.get("authorization", "")
     scheme, _, blob = header.partition(" ")
@@ -125,7 +143,7 @@ def run(request: Request, role: str | None, fn: Handler) -> Any:
                 )
             caller = None
             if role is not None:
-                caller = authenticate(request, s.node)
+                caller = authenticate(request, s)
                 require(caller, role)
             s.tx.audit(s.now, CHANNEL, f"{request.method} {request.url.path}")
             try:
@@ -292,13 +310,13 @@ def _collection(path: str, odata_type: str, name: str, ids: list[str]) -> dict:
 def create_app(store: Store | None = None) -> FastAPI:
     app = FastAPI(
         title="triagelab Redfish",
-        description="The sandbox BMC's Redfish service.",
-        docs_url="/docs",
+        docs_url=None,
         redoc_url=None,
+        openapi_url=None,
         redirect_slashes=False,
+        default_response_class=PrettyJSON,
     )
     app.state.store = store or Store.open()
-    app.state.tokens = {}
 
     @app.middleware("http")
     async def redfish_headers(request: Request, call_next):
@@ -317,7 +335,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             headers["WWW-Authenticate"] = 'Basic realm="triagelab"'
         if exc.http_status == 503:
             headers["Retry-After"] = "30"
-        return JSONResponse(exc.body(), status_code=exc.http_status, headers=headers)
+        return PrettyJSON(exc.body(), status_code=exc.http_status, headers=headers)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
@@ -327,7 +345,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             err = not_found("Resource", request.url.path)
         else:
             err = RedfishError(exc.status_code, "GeneralError")
-        return JSONResponse(err.body(), status_code=err.http_status)
+        return PrettyJSON(err.body(), status_code=err.http_status)
 
     def get(path: str, role: str | None = LOGIN):
         """Register a GET whose handler takes (session, **path params)."""
@@ -601,19 +619,19 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @get(f"{r.V1}/SessionService/Sessions")
     def sessions(s):
-        ids = [t.session_id for t in app.state.tokens.values()]
+        ids = [t["id"] for t in load_tokens(s).values()]
         return _collection(
             f"{r.V1}/SessionService/Sessions", "SessionCollection.SessionCollection",
             "Session Collection", ids,
         )  # fmt: skip
 
-    def _token_for(sid: str) -> tuple[str, _Token] | None:
-        return next(((k, t) for k, t in app.state.tokens.items() if t.session_id == sid), None)
+    def _token_for(s: Session, sid: str) -> tuple[str, dict] | None:
+        return next(((k, t) for k, t in load_tokens(s).items() if t["id"] == sid), None)
 
     @get(f"{r.V1}/SessionService/Sessions/{{sid}}")
     def session(s, sid):
-        hit = _found(_token_for(sid), "Session", sid)
-        return r.session_resource(sid, hit[1].user_name)
+        hit = _found(_token_for(s, sid), "Session", sid)
+        return r.session_resource(sid, hit[1]["user"])
 
     @app.post(f"{r.V1}/SessionService/Sessions")
     async def login(request: Request):
@@ -630,12 +648,14 @@ def create_app(store: Store | None = None) -> FastAPI:
                 )
             sid = secrets.token_hex(8)
             token = secrets.token_hex(16)
-            app.state.tokens[token] = _Token(sid, u.name)
+            tokens = load_tokens(s)
+            tokens[token] = {"id": sid, "user": u.name, "boot": str(s.node.manager.booted_at)}
+            save_tokens(s, tokens)
             return sid, token, u.name
 
         sid, token, name = run(request, None, fn)
         where = f"{r.V1}/SessionService/Sessions/{sid}"
-        return JSONResponse(
+        return PrettyJSON(
             r.session_resource(sid, name),
             status_code=201,
             headers={"X-Auth-Token": token, "Location": where},
@@ -644,10 +664,12 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.delete(f"{r.V1}/SessionService/Sessions/{{sid}}")
     async def logout(request: Request, sid: str):
         def fn(s, caller):
-            hit = _found(_token_for(sid), "Session", sid)
-            if hit[1].user_name != caller.user.name and caller.role != "Administrator":
+            hit = _found(_token_for(s, sid), "Session", sid)
+            if hit[1]["user"] != caller.user.name and caller.role != "Administrator":
                 raise RedfishError(403, "InsufficientPrivilege")
-            del app.state.tokens[hit[0]]
+            tokens = load_tokens(s)
+            del tokens[hit[0]]
+            save_tokens(s, tokens)
             return success()
 
         return run(request, LOGIN, fn)

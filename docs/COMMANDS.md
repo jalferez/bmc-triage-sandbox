@@ -39,7 +39,6 @@ Run these from your normal WSL terminal (with the venv active).
 | `lab power status` | Host power state |
 | `lab power on\|off\|force-off\|restart\|cycle` | Front-panel style power control (`off` = graceful) |
 | `lab bmc reset` | Reboot the BMC (host keeps running) |
-| `lab serve [--host H] [--port P]` | Run the BMC's Redfish API (default `127.0.0.1:8000`, login admin / admin). See [REDFISH.md](REDFISH.md) |
 | `lab hw parts` | Every part, what's on it (card, chips and their I2C addresses), and whether it hot-swaps |
 | `lab hw reseat <part>` | Pull a part and push it back in |
 | `lab hw replace <part>` | Swap a part for a known good one |
@@ -98,6 +97,7 @@ Console notes:
 | `ipmitool sol activate` | Jump to the host's serial console. `exit` once logged in (Ctrl+C before that) to come back |
 | `i2cdetect`, `i2cget`, `i2cset`, `i2cdump` | BMC buses 1-6, see [section 5](#5-i2c-tools) |
 | `journalctl [-b] [-n N] [-u UNIT] [-p err\|warning] [--no-pager]` | BMC system journal |
+| `curl -k -u admin:admin https://localhost/redfish/v1/...` | Redfish. GET to read, POST for actions, PATCH to change settings. See [REDFISH.md](REDFISH.md) |
 | `reboot` | Reboot the BMC. Your session drops |
 | `exit` | Log out |
 

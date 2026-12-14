@@ -159,27 +159,6 @@ def console_cmd(
     raise typer.Exit(code=code)
 
 
-@app.command()
-def serve(
-    host: Annotated[str, typer.Option(help="Address to listen on")] = "127.0.0.1",
-    port: Annotated[int, typer.Option(help="Port to listen on")] = 8000,
-) -> None:
-    """Run the BMC's Redfish service (Ctrl+C to stop)."""
-    store = _store()
-    if not store.is_initialized():
-        err.print("[red]No node yet, run `lab init` first.[/red]")
-        raise typer.Exit(code=1)
-    import uvicorn
-
-    from triagelab.redfish.app import create_app
-
-    url = f"http://{host}:{port}/redfish/v1"
-    console.print(f"Redfish service on [bold]{url}[/bold]  (login admin / admin)")
-    console.print(f"  try: curl -s -u admin:admin {url}/Systems/1 | python3 -m json.tool")
-    console.print("  docs: docs/REDFISH.md, API browser at /docs. Ctrl+C to stop.\n")
-    uvicorn.run(create_app(store), host=host, port=port, log_level="warning")
-
-
 # power / bmc
 
 _POWER = {
@@ -504,12 +483,12 @@ CHEAT_SHEET = """\
   reboot / poweroff
   During POST: F2 = Setup, F11 = Boot Manager (UEFI shell is in there)
 
-[bold]5. lab serve[/bold]  (Redfish on http://127.0.0.1:8000, login admin / admin)
-  Run it in a second terminal, then from any terminal:
-  curl -su admin:admin localhost:8000/redfish/v1/Systems/1
-  .../Managers/1/LogServices/SEL/Entries     event log (same as sel elist)
-  .../Chassis/1/Sensors                      sensors, .../Sensors/NAME for thresholds
-  .../Systems/1/PCIeDevices                  slots, LanesInUse vs MaxLanes
+[bold]5. Redfish, from inside lab console bmc[/bold]
+  curl -k -u admin:admin https://localhost/redfish/v1/Systems/1
+  .../redfish/v1/Managers/1/LogServices/SEL/Entries   event log (same as sel elist)
+  .../redfish/v1/Chassis/1/Sensors                    sensors, Sensors/NAME for thresholds
+  .../redfish/v1/Systems/1/PCIeDevices/SLOT2          LanesInUse vs MaxLanes
+  POST with -X POST -H 'Content-Type: application/json' -d '{...}'
   Counts the same as the ipmitool / lspci reads. More in docs/REDFISH.md
 
 Full reference: docs/COMMANDS.md. Walkthrough: docs/TUTORIAL.md\
