@@ -135,6 +135,12 @@ They are your real WSL tools.
 | `efibootmgr -b 0003 -A` / `-a` / `-B` | Make an entry inactive / active / delete it |
 | `efibootmgr -c -d /dev/nvme0n1 -p 1 -L Name -l '\EFI\sandbox\grubx64.efi'` | Create an entry |
 | `lsblk` | Disks: the NVMe (ESP + root) and the USB tools stick |
+| `nvme list` | NVMe drives the kernel can see: serial, model, size, firmware |
+| `nvme smart-log /dev/nvme0` | Drive health: temperature, spare, wear, media errors, unsafe shutdowns |
+| `nvme error-log /dev/nvme0` | Controller error log |
+| `edac-util` | Memory: corrected/uncorrected ECC error counts per DIMM, since this boot. Prints only the ones with errors |
+| `edac-util -v` | Every DIMM, including the ones at zero |
+| `edac-util -s` | Are the EDAC drivers loaded |
 | `systemctl reboot --firmware-setup` | Reboot and stop in Setup |
 | `reboot` / `shutdown -r now` | Restart (session drops) |
 | `poweroff` / `shutdown -h now` | Power off (session drops) |
@@ -465,6 +471,9 @@ See [post-codes.md](post-codes.md).
 | `coolant_flow_low` | `REAR_QD`, `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE` | `REAR_QD`: flow goes critical, inlet pressure drops, coolant out temp climbs, both CPUs heat up and throttle, failsafe power cap. A clogged plate: small flow drop (Flow Low), pressure in up and out down, only the parts under that plate heat up. Fix: reseat `REAR_QD`, replace a plate (host off) |
 | `coolant_leak` | `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD` | The leak sensor under that part goes wet, the SEL and `sbx-leakd` log it, the BMC cuts host power after 20 s, then the drip tray sensor trips too. Power on is blocked while it's wet. Fix: replace the leaking part |
 | `leak_sensor_fault` | where a leak sensor sits: `CPU0_PLATE` ... `TRAY` | `-p mode=short` (default): false leak alarm while flow, pressure and the drip tray all look fine. `-p mode=open`: "Sensor Failure (cable open)". Fix: reseat or replace `LEAK_HARNESS` |
+| `psu_ac_lost` | `PSU1`, `PSU2` | PSU input gone (cord or feed): SEL "Power Supply AC lost" and "Redundancy Lost", Vin 0 V, PMBus STATUS_WORD 0x2848, the other PSU carries the whole load. Host stays up. Fix: reseat the PSU (hot-swap) |
+| `dimm_ecc_errors` | `DIMM_A1`-`DIMM_B4` | Correctable ECC errors: EDAC lines in dmesg, `edac-util` counts, SEL "Correctable ECC" until "logging limit reached". `-p rate_per_min=N`. With `-p escalate_after_s=N` an uncorrectable error later crashes the host (MCE panic, SEL Uncorrectable ECC, OS Critical Stop, watchdog hard reset, BERT record on the next boot). Fix: replace |
+| `nvme_drop` | `SLOT1` | `-p drop_after_s=N` (default 1800) after every boot the drive stops answering: nvme timeouts, CSTS=0xffffffff, disk gone, ext4 remounts read-only, `lspci` shows rev ff, root port link down. A reboot brings it back until next time. Fix: reseat or replace (host off) |
 | `dimm_training_failure` | `DIMM_A1`-`DIMM_B4` | Next boot halts at memory training (POST 0x2E), SEL memory event, host tools unavailable. Fix: reseat or replace (host off) |
 
 Examples:

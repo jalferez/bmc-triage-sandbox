@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from triagelab.core import bootlog
+from triagelab.core import bootlog, hwerrors
 from triagelab.core.bootlog import journal
 from triagelab.core.derive import OS_BOOT_OFFSET_S, View, derive
 from triagelab.core.models import (
@@ -64,7 +64,13 @@ def _sel(tx: Tx, ts: datetime, msg: str, sev: Severity, **kw) -> None:
 
 
 def _dmesg(tx: Tx, ts: datetime, msg: str, level: str = "info") -> None:
-    sev = {"warn": Severity.WARNING, "err": Severity.CRITICAL}.get(level, Severity.OK)
+    sev = {
+        "warn": Severity.WARNING,
+        "err": Severity.CRITICAL,
+        "crit": Severity.CRITICAL,
+        "alert": Severity.CRITICAL,
+        "emerg": Severity.CRITICAL,
+    }.get(level, Severity.OK)
     tx.append_log(
         LogEntry(log=LogName.DMESG, ts=ts, message=msg, severity=sev, data={"level": level})
     )
@@ -170,6 +176,11 @@ def _boot_events(tx: Tx, node: NodeState, view: View) -> None:
         boot_view = derive(node, max(view.now, s.host_boot_at))
         for e in bootlog.os_boot_dmesg(boot_view.node, s.host_boot_at):
             tx.append_log(e)
+        # firmware kept the record of the crash, the new kernel prints it early on
+        for slot in node.sim.bert_pending:
+            for level, msg in hwerrors.bert_lines(slot):
+                _dmesg(tx, s.host_boot_at + timedelta(seconds=1.31), msg, level)
+        node.sim.bert_pending = []
         node.sim.aer_logged = {}
         node.sim.throttle_events = {}
     if new is BootProgress.OS_RUNNING:
@@ -353,6 +364,176 @@ def _leak_events(tx: Tx, node: NodeState, view: View) -> None:
     actions.leak_power_off(tx, node, view.now, wet)
 
 
+# PSU input
+
+# PMBus STATUS_WORD with no input: INPUT (bit 13), POWER_GOOD# (11), OFF (6), VIN_UV (3)
+PSU_NO_INPUT_STATUS = 0x2848
+
+
+def _psu_events(tx: Tx, node: NodeState, view: View) -> None:
+    sim = node.sim
+    for psu in view.node.chassis.psus:
+        old = sim.psu_ac.get(psu.id, True)
+        if old == psu.ac_present:
+            continue
+        sim.psu_ac[psu.id] = psu.ac_present
+        status = {"sensor": f"{psu.id} Status", "sensor_type": "Power Supply"}
+        redund = {"sensor": "PSU Redundancy", "sensor_type": "Power Supply"}
+        if not psu.ac_present:
+            _sel(
+                tx,
+                view.now,
+                "Power Supply AC lost",
+                Severity.CRITICAL,
+                direction="Asserted",
+                **status,
+            )
+            _sel(tx, view.now, "Redundancy Lost", Severity.CRITICAL, direction="Asserted", **redund)
+            tx.append_log(
+                journal(
+                    view.now,
+                    "sbx-sensord",
+                    412,
+                    f"{psu.id}: STATUS_WORD={PSU_NO_INPUT_STATUS:#06x} STATUS_INPUT=0x10 "
+                    "(VIN_UV_FAULT): input lost, output off",
+                    Severity.CRITICAL,
+                )
+            )
+            tx.append_log(
+                journal(
+                    view.now,
+                    "sbx-powerctl",
+                    330,
+                    "power redundancy lost: running on one PSU, no headroom for another failure",
+                    Severity.WARNING,
+                )
+            )
+        else:
+            _sel(
+                tx, view.now, "Power Supply AC lost", Severity.OK, direction="Deasserted", **status
+            )
+            _sel(tx, view.now, "Fully Redundant", Severity.OK, direction="Asserted", **redund)
+            tx.append_log(
+                journal(
+                    view.now, "sbx-sensord", 412, f"{psu.id}: input restored, STATUS_WORD=0x0000"
+                )
+            )
+
+
+# memory errors
+
+MCE_EVERY_S = 300  # the kernel rate limits its "events logged" notice
+CE_SEL_LIMIT = 10  # then the BIOS stops logging and says so, once per boot
+
+
+def _ecc_events(tx: Tx, node: NodeState, view: View) -> None:
+    from triagelab.core import actions  # actions imports derive, keep this local
+
+    sim = node.sim
+    s = node.system
+    if not view.host_up:
+        return
+    if sim.ecc_boot != s.host_boot_at:  # new boot, counters start over
+        sim.ecc_boot = s.host_boot_at
+        sim.ecc_logged = {}
+        sim.ecc_sel = {}
+    for f in node.active_faults("dimm_ecc_errors"):
+        slot = f.target
+        esc = float(f.params.get("escalate_after_s") or 0)
+        if esc and f.id not in sim.ue_done and view.now >= f.injected_at + timedelta(seconds=esc):
+            _uncorrectable(tx, node, view, slot)
+            sim.ue_done = [*sim.ue_done, f.id]
+            actions.crash_reset(tx, node, view.now, "watchdog expiration")
+            return
+        count = view.ecc.get(slot, 0)
+        new = count - sim.ecc_logged.get(f.id, 0)
+        if new <= 0:
+            continue
+        sim.ecc_logged[f.id] = count
+        _dmesg(tx, view.now, hwerrors.ce_line(slot, new, count), "warn")
+        if sim.ecc_mce_at is None or (view.now - sim.ecc_mce_at).total_seconds() >= MCE_EVERY_S:
+            sim.ecc_mce_at = view.now
+            _dmesg(tx, view.now, hwerrors.MCE_LOGGED, "warn")
+        n_sel = sim.ecc_sel.get(f.id, 0)
+        mem = {"sensor": slot, "sensor_type": "Memory"}
+        if n_sel < CE_SEL_LIMIT:
+            _sel(tx, view.now, "Correctable ECC", Severity.WARNING, direction="Asserted", **mem)
+        elif n_sel == CE_SEL_LIMIT:
+            _sel(
+                tx,
+                view.now,
+                "Correctable ECC logging limit reached",
+                Severity.WARNING,
+                direction="Asserted",
+                **mem,
+            )
+        sim.ecc_sel[f.id] = n_sel + 1
+
+
+def _uncorrectable(tx: Tx, node: NodeState, view: View, slot: str) -> None:
+    t = view.now
+    for level, msg in hwerrors.panic_lines(slot, int(t.timestamp())):
+        _dmesg(tx, t, msg, level)
+    _sel(
+        tx,
+        t,
+        "Uncorrectable ECC",
+        Severity.CRITICAL,
+        direction="Asserted",
+        sensor=slot,
+        sensor_type="Memory",
+    )
+    _sel(
+        tx,
+        t + timedelta(seconds=1),
+        "Run-time critical stop",
+        Severity.CRITICAL,
+        direction="Asserted",
+        sensor="OS Status",
+        sensor_type="OS Critical Stop",
+    )
+    _sel(
+        tx,
+        t + timedelta(seconds=1),
+        "Hard reset",
+        Severity.CRITICAL,
+        direction="Asserted",
+        sensor="OS Watchdog",
+        sensor_type="Watchdog 2",
+    )
+    tx.append_log(
+        journal(
+            t + timedelta(seconds=1),
+            "sbx-powerctl",
+            330,
+            "host watchdog expired, no heartbeat from the OS: hard resetting the host",
+            Severity.CRITICAL,
+        )
+    )
+    node.sim.bert_pending = [*node.sim.bert_pending, slot]
+
+
+# NVMe
+
+
+def _nvme_events(tx: Tx, node: NodeState, view: View) -> None:
+    sim = node.sim
+    s = node.system
+    if not view.nvme_dropped or sim.nvme_dropped_boot == s.host_boot_at:
+        return
+    sim.nvme_dropped_boot = s.host_boot_at
+    for f in node.active_faults("nvme_drop"):
+        if f.target not in view.nvme_dropped:
+            continue
+        dev = next(d for d in node.pcie.devices if d.slot == f.target and d.kind == "endpoint")
+        assert s.host_boot_at is not None
+        done = max(f.injected_at, s.host_boot_at) + timedelta(
+            seconds=float(f.params["drop_after_s"])
+        )
+        for off, level, msg in hwerrors.nvme_drop_lines(dev.bdf, seed=s.host_boot_at):
+            _dmesg(tx, done + timedelta(seconds=off), msg, level)
+
+
 def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
     m = node.manager
     if m.state is ManagerState.REBOOTING and view.bmc_up:
@@ -374,8 +555,12 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
             _sensor_events(tx, node, view)
             _journal_events(tx, node, view)
             _leak_events(tx, node, view)
+        if view.bmc_up:
+            _psu_events(tx, node, view)
         _aer_events(tx, node, view)
         _throttle_events(tx, node, view)
+        _ecc_events(tx, node, view)
+        _nvme_events(tx, node, view)
     node.sim_last_tick = now
     assert view is not None
     return derive(node, now)

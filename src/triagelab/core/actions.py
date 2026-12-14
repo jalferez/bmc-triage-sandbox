@@ -156,6 +156,13 @@ def fw_start_os(tx: Tx, node: NodeState, now: datetime, entry: int | None = None
     tx.append_log(journal(now, "sbx-powerctl", 330, f"host left firmware, booting {what}"))
 
 
+def crash_reset(tx: Tx, node: NodeState, now: datetime, cause: str) -> None:
+    """The OS died and the BMC watchdog hard reset the host. No clean power off."""
+    _host_off(node)
+    node.system.last_restart_cause = cause
+    _power_on(tx, node, now + timedelta(seconds=1))
+
+
 def leak_power_off(tx: Tx, node: NodeState, now: datetime, wet: list[str]) -> None:
     _power_off(tx, node, now, f"power off by leak response ({', '.join(wet)})", Severity.CRITICAL)
 
@@ -174,9 +181,7 @@ def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
         tx.append_log(e)
 
 
-def _power_off(
-    tx: Tx, node: NodeState, now: datetime, why: str = "power off", sev: Severity = Severity.OK
-) -> None:
+def _host_off(node: NodeState) -> None:
     s = node.system
     s.power_state = PowerState.OFF
     s.power_on_at = None
@@ -185,6 +190,13 @@ def _power_off(
     s.os_delay_s = 0.0
     s.boot_progress = BootProgress.NONE
     s.post_code = 0x00
+
+
+def _power_off(
+    tx: Tx, node: NodeState, now: datetime, why: str = "power off", sev: Severity = Severity.OK
+) -> None:
+    _host_off(node)
+    tx.audit(now, "power", why)  # downtime, for grading
     _sel(
         tx,
         now,
@@ -305,7 +317,8 @@ def hw_describe(node: NodeState) -> dict[str, str]:
             # 0000:3b:00.1 -> 3b:00, so both ports of a card read as one
             out.setdefault(d.slot, []).append(f"{d.name} (PCIe {d.bdf[5:-2]})")
     for d in node.system.dimms:
-        out.setdefault(d.slot, []).append(f"{d.size_gb} GB DIMM")
+        cpu, ch = ord(d.slot[5]) - ord("A"), int(d.slot[6:]) - 1  # DIMM_B3: CPU1 channel 2
+        out.setdefault(d.slot, []).append(f"{d.size_gb} GB DIMM, CPU{cpu} channel {ch}")
     for part in node.chassis.cooling.parts:
         out.setdefault(part.id, []).append(part.name)
     for p in node.chassis.psus:

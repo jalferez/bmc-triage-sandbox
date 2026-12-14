@@ -37,8 +37,12 @@ Work in progress. What works right now:
   format) and DIMM SPD
 - simulation: sensors move over time, threshold events land in the SEL, the
   host goes through POST and boot, the BMC daemons log to their journal
-- six fault types: degraded PCIe link, dead I2C device, restricted coolant
-  flow, coolant leak, faulty leak sensor cable, DIMM that fails memory training
+- nine fault types: degraded PCIe link, dead I2C device, restricted coolant
+  flow, coolant leak, faulty leak sensor cable, DIMM that fails memory
+  training, PSU AC loss, DIMM ECC errors (that can escalate to a crash), NVMe
+  drive dropping off the bus
+- real log formats for those failures: EDAC, MCE, BERT, nvme timeouts, ext4
+  going read-only, PMBus status bits, IPMI SEL event types
 - scenarios: practice tickets with a brief, hints, a root cause question and a
   grade based on what you actually did (did you read the SEL first, did you
   swap parts until it worked, did you pull something with the power on)
@@ -46,7 +50,7 @@ Work in progress. What works right now:
 Coming next:
 
 - Redfish style REST API (FastAPI)
-- more scenarios (AC loss, BMC firmware update gone wrong, PSU issues)
+- more scenarios (BMC firmware update gone wrong, CMOS battery, PCIe fatal errors)
 
 Full list of everything you can run: [docs/COMMANDS.md](docs/COMMANDS.md).
 First ticket, step by step: [docs/TUTORIAL.md](docs/TUTORIAL.md).
@@ -119,7 +123,9 @@ Fixed, with some mess: 75/100  (14 min)
  -5      fixed, but reseat:SLOT2 would have done it cheaper
 ```
 
-After the tutorial there are seven more: a leak that took the node down overnight, a
+After the tutorial there are ten more: a PSU that lost its feed, a DIMM whose
+ECC errors ended in a crash and reboot, an NVMe drive that keeps falling off
+the bus, a leak that took the node down overnight, a
 false leak alarm, the slow NIC, a dead sensor putting the BMC in failsafe, a
 DIMM that won't train, a deleted boot loader, and a clogged cold plate. See
 [docs/SCENARIOS.md](docs/SCENARIOS.md), including how to write your own.

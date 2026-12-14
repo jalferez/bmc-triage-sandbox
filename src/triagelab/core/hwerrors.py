@@ -1,0 +1,159 @@
+"""Log lines for hardware errors, in the formats Linux and the BMC really use.
+
+The wording and layout follow the upstream Linux kernel (EDAC, MCE, APEI/BERT,
+nvme, ext4) and the IPMI spec's event types, so what you learn reading these
+carries over to a real box. Every number in them (addresses, serials, TSC
+values, sectors) is made up.
+"""
+
+from __future__ import annotations
+
+import random
+
+# memory
+
+
+def dimm_location(slot: str) -> tuple[int, int]:
+    """DIMM_B3 -> (socket 1, channel 2). Letter = CPU, number = channel + 1."""
+    name = slot.removeprefix("DIMM_")
+    return ord(name[0]) - ord("A"), int(name[1:]) - 1
+
+
+def edac_label(slot: str) -> str:
+    sock, ch = dimm_location(slot)
+    return f"CPU_SrcID#{sock}_MC#0_Chan#{ch}_DIMM#0"
+
+
+def _rng(*parts: object) -> random.Random:
+    return random.Random(":".join(str(p) for p in parts))
+
+
+def ce_line(slot: str, count: int, seq: int) -> str:
+    """One EDAC corrected error report (the kernel batches them, hence the count)."""
+    sock, ch = dimm_location(slot)
+    r = _rng(slot, seq)
+    page = 0x1D3C000 + r.randrange(0x4000)
+    off = r.randrange(0x40) * 0x40
+    row, col, bank = r.randrange(0x10000), r.randrange(0x400) * 8, r.randrange(4)
+    return (
+        f"EDAC MC{sock}: {count} CE memory read error on {edac_label(slot)} "
+        f"(channel:{ch} slot:0 page:{page:#x} offset:{off:#x} grain:32 syndrome:0x0 - "
+        f"err_code:0x0000:0x009f SystemAddress:{(page << 12) + off:#x} "
+        f"ProcessorSocketId:{sock:#x} MemoryControllerId:0x0 ChannelId:{ch:#x} "
+        f"PhysicalRankId:0x0 DimmSlotId:0x0 Row:{row:#x} Column:{col:#x} Bank:{bank:#x} "
+        f"BankGroup:0x1 ChipSelect:0x0 ChipId:0x0)"
+    )
+
+
+MCE_LOGGED = "mce: [Hardware Error]: Machine check events logged"
+
+
+def _addr(slot: str) -> int:
+    return 0x1D3C0F2A40 + _rng(slot).randrange(0x100000) * 0x40
+
+
+def panic_lines(slot: str, epoch: int) -> list[tuple[str, str]]:
+    """A fatal uncorrected memory error: what's on the console as the kernel dies."""
+    sock, _ = dimm_location(slot)
+    cpu = sock * 32
+    return [
+        (
+            "emerg",
+            f"mce: [Hardware Error]: CPU {cpu}: Machine Check Exception: 5 Bank 13: "
+            "be00000000800090",
+        ),
+        (
+            "emerg",
+            "mce: [Hardware Error]: RIP !INEXACT! 10:<ffffffff8a2b1c3e> {clear_page_erms+0xe/0x20}",
+        ),
+        (
+            "emerg",
+            f"mce: [Hardware Error]: TSC 3a5f1c2d8e94 ADDR {_addr(slot):x} MISC 9001c0010a086",
+        ),
+        (
+            "emerg",
+            f"mce: [Hardware Error]: PROCESSOR 0:806f8 TIME {epoch} SOCKET {sock} "
+            f"APIC {cpu * 2:x} microcode 2b000590",
+        ),
+        ("emerg", "mce: [Hardware Error]: Run the above through 'mcelog --ascii'"),
+        ("emerg", "mce: [Hardware Error]: Machine check: Processor context corrupt"),
+        ("emerg", "Kernel panic - not syncing: Fatal machine check"),
+    ]
+
+
+def bert_lines(slot: str) -> list[tuple[str, str]]:
+    """Next boot: firmware hands the kernel the error record from the crash."""
+    sock, ch = dimm_location(slot)
+    r = _rng(slot, "bert")
+    return [
+        ("err", "BERT: Error records from previous boot:"),
+        ("err", "[Hardware Error]: event severity: fatal"),
+        ("err", "[Hardware Error]:  Error 0, type: fatal"),
+        ("err", "[Hardware Error]:   section_type: memory error"),
+        ("err", f"[Hardware Error]:   physical_address: 0x{_addr(slot):016x}"),
+        (
+            "err",
+            f"[Hardware Error]:   node:{sock} card:{ch} module:0 rank:0 bank:{r.randrange(16)} "
+            f"row:{r.randrange(65536)} column:{r.randrange(1024)}",
+        ),
+        ("err", "[Hardware Error]:   error_type: 3, multi-bit ECC"),
+    ]
+
+
+# nvme
+
+
+def nvme_drop_lines(
+    bdf: str, ctrl: str = "nvme0", seed: object = 0
+) -> list[tuple[float, str, str]]:
+    """(seconds before the drop is complete, level, message). The drive stops
+    answering, the 30 s I/O timeout fires, the reset fails, the block device
+    goes away and ext4 on the root partition gives up."""
+    r = _rng(bdf, seed)
+    tag, qid = r.randrange(1, 1024), r.randrange(1, 32)
+    sector = r.randrange(1_000_000, 900_000_000)
+    disk = f"{ctrl}n1"
+    return [
+        (-4.0, "warn", f"nvme {ctrl}: I/O {tag} QID {qid} timeout, aborting"),
+        (-3.9, "warn", f"nvme {ctrl}: I/O {tag} QID {qid} timeout, reset controller"),
+        (
+            -3.0,
+            "warn",
+            f"nvme {ctrl}: controller is down; will reset: CSTS=0xffffffff, PCI_STATUS=0xffff",
+        ),
+        (-3.0, "warn", f"nvme {ctrl}: Does your device have a faulty power saving mode enabled?"),
+        (
+            -3.0,
+            "warn",
+            f'nvme {ctrl}: Try "nvme_core.default_ps_max_latency_us=0 pcie_aspm=off" '
+            "and report a bug",
+        ),
+        (-2.0, "info", f"nvme 0000:{bdf[5:]}: enabling device (0000 -> 0002)"),
+        (-1.9, "warn", f"nvme {ctrl}: Disabling device after reset failure: -19"),
+        (-1.9, "info", f"{disk}: detected capacity change from 7501476528 to 0"),
+        (
+            -1.8,
+            "err",
+            f"I/O error, dev {disk}, sector {sector} op 0x1:(WRITE) flags 0x800 "
+            "phys_seg 1 prio class 2",
+        ),
+        (
+            -1.8,
+            "err",
+            f"EXT4-fs warning (device {disk}p2): ext4_end_bio:343: I/O error 10 "
+            f"writing to inode 2883593 starting block {sector // 8})",
+        ),
+        (
+            -1.7,
+            "err",
+            f"Buffer I/O error on dev {disk}p2, logical block {sector // 8}, lost async page write",
+        ),
+        (
+            -1.0,
+            "crit",
+            f"EXT4-fs error (device {disk}p2): __ext4_find_entry:1683: inode #2: "
+            "comm systemd-journal: reading directory lblock 0",
+        ),
+        (-1.0, "err", f"EXT4-fs (device {disk}p2): I/O error while writing superblock"),
+        (0.0, "crit", f"EXT4-fs (device {disk}p2): Remounting filesystem read-only"),
+    ]

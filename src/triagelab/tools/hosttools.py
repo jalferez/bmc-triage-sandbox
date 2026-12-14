@@ -45,15 +45,19 @@ def _match(dev: PcieDevice, sel: str) -> bool:
 def _lspci_line(d: PcieDevice, numeric: bool) -> str:
     cls = _CLASS.get(d.class_code >> 8, "Device")
     name = d.name.removeprefix("Sandbox ")
+    rev = "ff" if d.fell_off else "01"  # config reads come back all ones
     if numeric:
         return (
             f"{_short(d.bdf)} {cls} [{d.class_code >> 8:04x}]: {VENDOR} {name} "
-            f"[{d.vendor_id:04x}:{d.device_id:04x}] (rev 01)"
+            f"[{d.vendor_id:04x}:{d.device_id:04x}] (rev {rev})"
         )
-    return f"{_short(d.bdf)} {cls}: {VENDOR} {name} (rev 01)"
+    return f"{_short(d.bdf)} {cls}: {VENDOR} {name} (rev {rev})"
 
 
 def _lspci_verbose(d: PcieDevice, level: int) -> list[str]:
+    if d.fell_off:
+        # the device stopped answering: lspci reads 0xff for everything
+        return ["\t!!! Unknown header type 7f", f"\tKernel modules: {d.driver}"]
     out = [f"\tSubsystem: {VENDOR} Device {d.device_id:04x}"]
     if d.slot:
         out.append(f"\tPhysical Slot: {d.slot.removeprefix('SLOT')}")
@@ -175,6 +179,8 @@ def lspci(env: Env, args: list[str]) -> int:
         if level:
             print("\n".join(_lspci_verbose(d, level)))
             print()
+        elif kernel and d.driver and d.fell_off:
+            print(f"\tKernel modules: {d.driver}")
         elif kernel and d.driver:
             print(f"\tKernel driver in use: {d.driver}\n\tKernel modules: {d.driver}")
     return 0
@@ -429,13 +435,127 @@ def efibootmgr(env: Env, args: list[str]) -> int:
     return 0
 
 
+def _nvme_gone(s) -> bool:
+    return bool(s.view.nvme_dropped)
+
+
 def lsblk(env: Env, args: list[str]) -> int:
-    with env.session():
-        pass
+    with env.session() as s:
+        gone = _nvme_gone(s)
     print("NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS")
     print("sda           8:0    1  29.8G  0 disk ")
     print("└─sda1        8:1    1  29.8G  0 part ")
-    print("nvme0n1     259:0    0   3.5T  0 disk ")
-    print("├─nvme0n1p1 259:1    0   512M  0 part /boot/efi")
-    print("└─nvme0n1p2 259:2    0   3.5T  0 part /")
+    if not gone:
+        print("nvme0n1     259:0    0   3.5T  0 disk ")
+        print("├─nvme0n1p1 259:1    0   512M  0 part /boot/efi")
+        print("└─nvme0n1p2 259:2    0   3.5T  0 part /")
+    return 0
+
+
+# nvme-cli
+
+NVME_SN = "SBX4N0A13579"
+NVME_MODEL = "Sandbox NV-4 3.84TB"
+NVME_FW = "1.2.0"
+
+
+def nvme(env: Env, args: list[str]) -> int:
+    if not args or args[0] in ("help", "-h", "--help"):
+        print("usage: nvme <command> [<device>] [<args>]")
+        print("  list                 list all NVMe devices")
+        print("  smart-log <device>   SMART / health log, e.g. nvme smart-log /dev/nvme0")
+        print("  error-log <device>   controller error log")
+        return 0
+    cmd = args[0]
+    with env.session() as s:
+        gone = _nvme_gone(s)
+        temp = s.view.readings.get("nvme0_temp")
+    if cmd == "list":
+        print(
+            f"{'Node':<21} {'SN':<20} {'Model':<40} {'Namespace':<9} "
+            f"{'Usage':<26} {'Format':<16} FW Rev"
+        )
+        print(f"{'-' * 21} {'-' * 20} {'-' * 40} {'-' * 9} {'-' * 26} {'-' * 16} {'-' * 8}")
+        if not gone:
+            print(
+                f"{'/dev/nvme0n1':<21} {NVME_SN:<20} {NVME_MODEL:<40} {1:<9} "
+                f"{'3.84  TB /   3.84  TB':<26} {'512   B +  0 B':<16} {NVME_FW}"
+            )
+        return 0
+    if cmd in ("smart-log", "error-log"):
+        dev = args[1] if len(args) > 1 else ""
+        if not dev.startswith("/dev/nvme0"):
+            raise Usage(f"nvme {cmd}: give a device, e.g. /dev/nvme0")
+        if gone:
+            print(f"open: No such file or directory: {dev}")
+            return 1
+        if cmd == "error-log":
+            print("Error Log Entries for device:nvme0 entries:64")
+            print(".................")
+            print(" Entry[ 0]")
+            print(".................")
+            print("error_count\t: 0")
+            return 0
+        t = round(temp.value) if temp and temp.value is not None else 39
+        rows = [
+            ("critical_warning", "0"),
+            ("temperature", f"{t} °C ({t + 273} K)"),
+            ("available_spare", "100%"),
+            ("available_spare_threshold", "10%"),
+            ("percentage_used", "3%"),
+            ("endurance group critical warning summary", "0"),
+            ("Data Units Read", "48,212,877 (24.68 TB)"),
+            ("Data Units Written", "61,004,312 (31.23 TB)"),
+            ("host_read_commands", "912,334,101"),
+            ("host_write_commands", "1,433,870,226"),
+            ("controller_busy_time", "1,204"),
+            ("power_cycles", "41"),
+            ("power_on_hours", "14,302"),
+            ("unsafe_shutdowns", "7"),
+            ("media_errors", "0"),
+            ("num_err_log_entries", "0"),
+            ("Warning Temperature Time", "0"),
+            ("Critical Composite Temperature Time", "0"),
+        ]
+        print("Smart Log for NVME device:nvme0 namespace-id:ffffffff")
+        for k, v in rows:
+            print(f"{k:<40}: {v}")
+        return 0
+    raise Usage(f"nvme: unknown command '{cmd}', try nvme help")
+
+
+# edac-util
+
+
+def edac_util(env: Env, args: list[str]) -> int:
+    from triagelab.core import hwerrors
+
+    verbose = any(a in ("-v", "--verbose") for a in args)
+    if any(a in ("-s", "--status") for a in args):
+        print("edac-util: EDAC drivers are loaded. 2 MCs detected")
+        return 0
+    with env.session() as s:
+        if not s.view.host_up:
+            raise Usage("edac-util: host is not running")
+        counts = dict(s.view.ecc)
+        dimms = [d.slot for d in s.node.system.dimms if d.present]
+    lines = []
+    for mc in (0, 1):
+        mine = [d for d in dimms if hwerrors.dimm_location(d)[0] == mc]
+        if verbose:
+            lines.append(f"mc{mc}: 0 Uncorrected Errors with no DIMM info")
+            lines.append(f"mc{mc}: 0 Corrected Errors with no DIMM info")
+        for slot in sorted(mine, key=lambda x: hwerrors.dimm_location(x)[1]):
+            ch = hwerrors.dimm_location(slot)[1]
+            n = counts.get(slot, 0)
+            if verbose:
+                lines.append(f"mc{mc}: csrow{ch}: 0 Uncorrected Errors")
+            if verbose or n:
+                lines.append(
+                    f"mc{mc}: csrow{ch}: {hwerrors.edac_label(slot)}: {n} Corrected Errors"
+                )
+    if not lines:
+        print("edac-util: No errors to report.")
+    else:
+        print("\n".join(lines))
     return 0

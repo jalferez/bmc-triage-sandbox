@@ -476,6 +476,9 @@ CHEAT_SHEET = """\
   lspci -vv -s 3b:00.0         one device in detail, LnkCap vs LnkSta = link width
   dmesg                        kernel log (dmesg --level=err,warn for problems)
   efibootmgr -v                boot entries and boot order
+  lsblk / nvme list            disks the kernel can see
+  nvme smart-log /dev/nvme0    drive health
+  edac-util -v                 memory errors per DIMM since this boot
   ipmitool sel elist           the BMC's event log, from the host side
   reboot / poweroff
   During POST: F2 = Setup, F11 = Boot Manager (UEFI shell is in there)

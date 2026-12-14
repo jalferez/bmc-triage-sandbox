@@ -1,0 +1,45 @@
+id: psu-redundancy
+title: Yellow light, nothing's down
+difficulty: easy
+brief: |
+  TICKET 4612  node01  P3
+  Opened by: monitoring
+
+  Alert: node01 "PSU Redundancy" changed to Redundancy Lost.
+
+  Network team re-cabled the top-of-rack switch in that rack last night.
+  node01 is up and the app team hasn't noticed anything. Please look before
+  this turns into an outage. node01 runs a job that can't be interrupted
+  until Friday, so keep it up if you can.
+elapsed: 14h
+events:
+  - at: 2h10m
+    fault: {type: psu_ac_lost, target: PSU2}
+evidence: [sel, sensors]
+prefer: [reseat:PSU2]
+no_downtime: true
+root_cause:
+  choices:
+    - PSU2 failed internally and needs replacing
+    - PSU2 lost its AC input (cord knocked loose during the cabling work)
+    - PSU1 is overloaded
+    - the BMC is misreading the PSUs
+  answer: 2
+hints:
+  - Read the SEL. What does the BMC say about PSU2, and when did it start?
+  - "Compare PSU1 and PSU2 in ipmitool sdr elist. Look at Vin: what voltage is PSU2 getting?"
+  - PSUs are hot-swap. Check the cord at the back of PSU2 (reseat it) without taking the host down.
+debrief: |
+  A couple of hours into the cabling work the SEL shows "PSU2 Status: Power Supply AC lost" followed by
+  "PSU Redundancy: Redundancy Lost". PSU2 Vin reads 0 V while PSU1 reads 230 V
+  and now carries the whole load. The BMC journal decodes PSU2's PMBus status:
+  STATUS_WORD 0x2848 is INPUT + POWER_GOOD# + OFF + VIN_UV, and STATUS_INPUT
+  0x10 is VIN_UV_FAULT. That means "nothing is coming in", not "the PSU is
+  broken". A PSU that died inside usually still sees input voltage and flags
+  output or fan faults instead.
+
+  With the network team working in the rack the night before, a knocked-out
+  cord is the first thing to check (then the PDU outlet). PSUs are hot-swap
+  and the host runs fine on one, so this gets fixed with zero downtime.
+  Powering the host off for it costs points. Replacing a good PSU costs a
+  little too.

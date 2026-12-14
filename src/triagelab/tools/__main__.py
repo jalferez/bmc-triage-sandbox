@@ -33,6 +33,8 @@ TOOLS = {
         "systemctl": hosttools.systemctl,
         "efibootmgr": hosttools.efibootmgr,
         "lsblk": hosttools.lsblk,
+        "nvme": hosttools.nvme,
+        "edac-util": hosttools.edac_util,
     },
 }
 

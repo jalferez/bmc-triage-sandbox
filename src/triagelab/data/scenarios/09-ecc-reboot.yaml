@@ -1,0 +1,42 @@
+id: ecc-reboot
+title: Rebooted itself overnight
+difficulty: medium
+brief: |
+  TICKET 4630  node01  P2
+  Opened by: app team
+
+  node01 rebooted by itself a few hours ago and killed a 6 hour batch job. It came back on its own and looks fine now. We need to know why
+  it happened and whether it's going to happen again before we rerun the job.
+elapsed: 9h
+events:
+  - at: 1h
+    fault: {type: dimm_ecc_errors, target: DIMM_A3, params: {rate_per_min: 3, escalate_after_s: 15000}}
+evidence: [sel]
+root_cause:
+  choices:
+    - the OS crashed because of a kernel bug
+    - a power glitch reset the node
+    - DIMM_A3 was throwing correctable ECC errors for hours, then hit an uncorrectable error that crashed the host
+    - the BMC rebooted the host for no reason
+  answer: 3
+hints:
+  - The host's own dmesg starts fresh at every boot. Where would the reason for a crash survive the reboot?
+  - "ipmitool sel elist on the BMC: what happened right before the reset, and what was happening for hours before that?"
+  - "On the host: edac-util -v and dmesg. The early boot messages include a record the firmware saved from the crash."
+  - Correctable errors that keep coming mean the DIMM is going bad. Reseating doesn't fix bad memory cells.
+debrief: |
+  For hours before the crash, DIMM_A3 logged correctable ECC errors: SEL
+  "Correctable ECC" events until the BIOS gave up logging them ("logging limit
+  reached"). Then came one error ECC couldn't fix: SEL "Uncorrectable ECC" on
+  DIMM_A3, "OS Critical Stop: Run-time critical stop" (kernel panic on a fatal
+  machine check), and "Watchdog 2: Hard reset" when the BMC's watchdog reset
+  the hung host.
+
+  The host's dmesg from before the crash is gone, but two things survive.
+  The SEL on the BMC. And the BERT record: firmware hands the next kernel the
+  error from the previous boot, which is why this boot's dmesg starts with
+  "BERT: Error records from previous boot ... multi-bit ECC". It's also still
+  throwing correctable errors now (edac-util, EDAC lines in dmesg), so it will
+  crash again. EDAC names it CPU_SrcID#0 Chan#2, which is CPU0 channel 2 =
+  DIMM_A3 (lab hw parts shows the mapping). Replace it. Reseating won't help:
+  the bad cells are on the DIMM.

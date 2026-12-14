@@ -366,6 +366,7 @@ class PcieDevice(_Model):
     link: PcieLink | None = None
     aer: Aer = Field(default_factory=Aer)
     status: Health = Health.OK
+    fell_off: bool = False  # stopped answering config reads: lspci shows rev ff
 
 
 class Pcie(_Model):
@@ -435,6 +436,15 @@ class SimState(_Model):
     leak_since: datetime | None = None  # first wet reading with the host on
     # which boot was last shown on each console ("bmc"/"host" -> boot start time)
     console_seen: dict[str, datetime] = Field(default_factory=dict)
+    psu_ac: dict[str, bool] = Field(default_factory=dict)  # PSU id -> AC present, last logged
+    # memory errors: counts already logged this boot, per fault id
+    ecc_boot: datetime | None = None
+    ecc_logged: dict[str, int] = Field(default_factory=dict)
+    ecc_sel: dict[str, int] = Field(default_factory=dict)
+    ecc_mce_at: datetime | None = None
+    ue_done: list[str] = Field(default_factory=list)  # fault ids that escalated to a crash
+    bert_pending: list[str] = Field(default_factory=list)  # DIMM slots to report next boot
+    nvme_dropped_boot: datetime | None = None  # boot in which the drop was logged
 
 
 # node

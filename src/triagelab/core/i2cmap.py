@@ -119,6 +119,11 @@ def _pmbus_words(view: View, bus: int, addr: int, dev: I2cDevice) -> dict[int, i
         words[0x96] = linear11(pin * 0.94)
         words[0x97] = linear11(pin)
     words[0x79] = 0x0000  # STATUS_WORD, all clear
+    if dev.fru in view.psu_lost:
+        # no input: INPUT, POWER_GOOD#, OFF and VIN_UV bits; STATUS_INPUT says VIN_UV_FAULT
+        words[0x79] = 0x2848
+        words[0x7C] = 0x10
+        words[0x78] = 0x48  # STATUS_BYTE: OFF + VIN_UV
     return words
 
 

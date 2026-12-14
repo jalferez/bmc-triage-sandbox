@@ -133,6 +133,7 @@ class Scenario(_M):
     root_cause: RootCause | None = None
     hints: list[str] = Field(default_factory=list)
     hint_cost: int = 5
+    no_downtime: bool = False  # fixable with the host up: powering it off costs points
     debrief: str = ""
     _source: str | None = PrivateAttr(default=None)  # set when loaded from a file
 
@@ -423,6 +424,13 @@ def grade(
             g.lines.append(
                 Line(-5, f"fixed, but {' or '.join(sc.prefer)} would have done it cheaper")
             )
+
+    # downtime nobody needed
+    if sc.no_downtime and started:
+        t0 = datetime.fromisoformat(started)
+        downs = [cmd for ts, ch, cmd in tx.list_audit() if ch == "power" and ts >= t0]
+        if downs:
+            g.lines.append(Line(-10, "took the host down when the fix didn't need it"))
 
     # safety
     unsafe = [cmd for ch, cmd in audit if ch == "unsafe"]

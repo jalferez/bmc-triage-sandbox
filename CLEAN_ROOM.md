@@ -14,4 +14,11 @@ Everything in this repo has to be original and generic. If you contribute:
 Public standards (Redfish, IPMI, PCIe, I2C/SMBus/PMBus, Linux tool output formats)
 are fine to model.
 
+For the failure scenarios: the message formats come from open source (the
+Linux kernel's EDAC, MCE, APEI/BERT, nvme and ext4 messages, nvme-cli and
+edac-util output) and from the public IPMI and PMBus specs. The failures
+themselves are common, well known patterns, not any particular incident. Every
+value inside the messages (addresses, serials, sectors, counters, timestamps)
+is invented.
+
 Not sure if something is OK? Open an issue first.

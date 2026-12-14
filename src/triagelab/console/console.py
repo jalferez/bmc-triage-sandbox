@@ -30,6 +30,8 @@ PASSWORD = "host"
 TOOLS = {
     "bmc": ["ipmitool", "i2cdetect", "i2cget", "i2cset", "i2cdump", "journalctl", "reboot"],
     "host": [
+        "nvme",
+        "edac-util",
         "lspci",
         "dmesg",
         "ipmitool",
@@ -67,6 +69,8 @@ node01 shell. Tools available here:
   i2cdetect -l | i2cdetect -y 0 | i2cget/i2cdump -y 0 ADDR   (DIMM SPD on the SMBus)
   efibootmgr [-v]      UEFI boot entries (-n XXXX sets BootNext, -o sets BootOrder)
   lsblk               disks and partitions
+  nvme list | nvme smart-log /dev/nvme0     NVMe drives and their health
+  edac-util [-v]      memory error counts per DIMM (since this boot)
   systemctl reboot --firmware-setup    reboot straight into Setup
   reboot | poweroff | shutdown [-r|-h] now
 During POST on this console: F2/Del = Setup, F11 = Boot Manager, F12 = network boot.

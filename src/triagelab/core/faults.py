@@ -67,6 +67,20 @@ def _dimm(node: NodeState, target: str) -> str:
     return target
 
 
+def _psu(node: NodeState, target: str) -> str:
+    ids = [p.id for p in node.chassis.psus]
+    if target not in ids:
+        raise FaultError(f"unknown PSU {target!r}, expected one of {ids}")
+    return target
+
+
+def _nvme_slot(node: NodeState, target: str) -> str:
+    slots = sorted({d.slot for d in node.pcie.devices if d.slot and d.class_code == 0x010802})
+    if target not in slots:
+        raise FaultError(f"no NVMe drive in {target!r}, NVMe slots: {slots}")
+    return target
+
+
 def parse_i2c_target(target: str) -> tuple[int, int]:
     # "3:0x48" -> (3, 0x48)
     try:
@@ -129,6 +143,28 @@ FAULT_TYPES: dict[str, FaultType] = {
             defaults={"mode": "short"},
             check_target=_leak_sensor,
             fixes=lambda n, t: ["reseat:LEAK_HARNESS", "replace:LEAK_HARNESS"],
+        ),
+        FaultType(
+            "psu_ac_lost",
+            "PSU loses its AC input (cord or feed): redundancy lost, the other PSU carries it",
+            check_target=_psu,
+            fixes=lambda n, t: [f"reseat:{t}", f"replace:{t}"],
+        ),
+        FaultType(
+            "dimm_ecc_errors",
+            "DIMM throws correctable ECC errors; with escalate_after_s set, a fatal "
+            "uncorrectable error later crashes and resets the host",
+            defaults={"rate_per_min": 4.0, "escalate_after_s": 0},
+            check_target=_dimm,
+            fixes=lambda n, t: [f"replace:{t}"],
+        ),
+        FaultType(
+            "nvme_drop",
+            "NVMe drive stops responding and falls off the bus some time after each boot; "
+            "the root filesystem goes read-only",
+            defaults={"drop_after_s": 1800.0},
+            check_target=_nvme_slot,
+            fixes=lambda n, t: [f"reseat:{t}", f"replace:{t}"],
         ),
         FaultType(
             "dimm_training_failure",

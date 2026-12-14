@@ -123,6 +123,8 @@ Type `exit` (or Ctrl+D) to leave.
 | `lspci -tv` | PCIe tree |
 | `dmesg` / `dmesg --level=err,warn` | Kernel log: PCIe errors, driver problems |
 | `efibootmgr -v` | Boot entries and boot order |
+| `nvme list` / `nvme smart-log /dev/nvme0` | NVMe drives the kernel sees, and their health |
+| `edac-util` / `edac-util -v` | Memory error counts per DIMM since this boot |
 | `lsblk` | Disks and partitions |
 | `ipmitool sel elist` | The BMC event log, from the host side |
 | `reboot`, `poweroff` | |
@@ -152,6 +154,15 @@ In the UEFI shell: `map`, `fs0:`, `ls`, `cp`, `bcfg boot dump -v`, `pci`,
 | `dimm-train` | medium | Stuck in POST after patching |
 | `no-boot` | hard | Host keeps landing in the UEFI shell |
 | `warm-cpu1` | hard | CPU1 runs hot, CPU0 is fine |
+| `psu-redundancy` | easy | Yellow light, nothing's down |
+| `ecc-reboot` | medium | Rebooted itself overnight |
+| `nvme-readonly` | medium | Read-only file system, again |
+
+The last three follow failures that show up in data centers all the time. The
+logs use the same messages and formats the Linux kernel, nvme-cli, edac-util,
+PMBus and IPMI really produce (same error codes, same sequence of events), so
+what you learn reading them carries over to a real box. All serials,
+addresses and timestamps are made up.
 
 Don't read the yaml files in `src/triagelab/data/scenarios/` before playing,
 they have the answers.
@@ -170,6 +181,7 @@ You start at 100.
 | Ticket not fixed (problem still there, host not running the OS, or for boot issues: a normal reboot still doesn't reach the OS) | -50 |
 | Each reseat/replace that didn't fix anything (parts swapping until it works) | -10 (up to 3) |
 | Fixed it, but with a more expensive fix than needed (replaced what a reseat would have fixed) | -5 |
+| Took the host down when the fix didn't need it (only on tickets that say to keep it up) | -10 |
 | Each unsafe action, like pulling a non-hot-swap part with the host on | -10 (up to 3) |
 | Cleared the SEL before reading it | -15 |
 | Each piece of evidence you didn't look at before touching hardware | -5 |
@@ -236,6 +248,7 @@ hints:
   - Compare LnkCap and LnkSta.
   - Reseat it with the host off.
 hint_cost: 5                   # points per hint, 0 makes them free
+no_downtime: false             # true: powering the host off costs 10 points
 debrief: |
   Shown after submit and abandon.
 ```

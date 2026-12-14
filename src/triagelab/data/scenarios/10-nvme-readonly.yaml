@@ -1,0 +1,47 @@
+id: nvme-readonly
+title: Read-only file system, again
+difficulty: medium
+brief: |
+  TICKET 4655  node01  P2
+  Opened by: Linux team
+
+  Yesterday morning the app on node01 died with "Read-only file system".
+  We checked the filesystem from the rescue image, fsck says it's clean.
+  Rebooted it last night and everything came back fine. Half an hour later:
+  read-only again. We're not touching it until someone looks at the hardware.
+elapsed: 26h
+events:
+  - at: 0
+    fault: {type: nvme_drop, target: SLOT1, params: {drop_after_s: 1800}}
+  - at: 17h
+    power: cycle
+evidence: [dmesg, pcie]
+prefer: [reseat:SLOT1]
+root_cause:
+  choices:
+    - filesystem corruption, it needs another fsck
+    - the root disk is full
+    - the NVMe drive stops responding and drops off the PCIe bus, so the kernel loses the root disk
+    - the app has a bug that remounts the disk read-only
+  answer: 3
+hints:
+  - Read-only usually isn't the problem, it's the kernel protecting itself. Find out what happened just before (dmesg).
+  - "CSTS=0xffffffff means the kernel read all ones from the controller. Is the drive even on the bus? Check lspci and lsblk."
+  - "lspci -vv -s 5e:00.0 and the root port above it (5d:00.0). nvme smart-log on a drive that's present looks clean, so this isn't worn-out flash."
+  - A reboot brings it back for a while. A reseat fixes a bad connection. Power off first.
+debrief: |
+  dmesg tells the story in order: an I/O times out ("I/O ... QID ... timeout,
+  aborting"), the kernel tries to reset the controller, every register reads
+  as all ones ("controller is down; will reset: CSTS=0xffffffff"), the reset
+  fails ("Disabling device after reset failure: -19", -19 is ENODEV, no such
+  device), and the disk vanishes ("detected capacity change ... to 0").
+  ext4 loses its disk and goes read-only to protect itself. fsck found
+  nothing because the filesystem was never the problem.
+
+  lspci shows the drive with "(rev ff)" and "!!! Unknown header type 7f": the
+  drive doesn't answer config reads at all. Its root port lost the link
+  (Width x0), the BMC lost the drive's temperature reading, and the drive is
+  gone from lsblk and nvme list. A reboot resets it, which is why it worked
+  for a while. Off the bus with clean SMART data points at the connection or
+  the drive's controller, not worn-out flash. Reseat it first. If it comes
+  back, replace it.

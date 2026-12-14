@@ -135,6 +135,9 @@ class View:
     throttling: set[str] = field(default_factory=set)
     leaks: dict[str, str] = field(default_factory=dict)  # leak sensor -> dry/wet/open/fail/ns
     fw_stop: str | None = None  # where the host firmware is waiting, if anywhere
+    ecc: dict[str, int] = field(default_factory=dict)  # DIMM slot -> corrected errors this boot
+    nvme_dropped: set[str] = field(default_factory=set)  # slots whose drive fell off the bus
+    psu_lost: set[str] = field(default_factory=set)  # PSUs with no AC input
 
     @property
     def leak_wet(self) -> list[str]:
@@ -247,7 +250,8 @@ def derive(node: NodeState, now: datetime) -> View:
         for d in node.pcie.devices
     ]
     pcie = node.pcie.model_copy(update={"devices": devices})
-    v = node.model_copy(update={"system": system, "pcie": pcie})
+    chassis = node.chassis.model_copy(update={"psus": [p.model_copy() for p in node.chassis.psus]})
+    v = node.model_copy(update={"system": system, "pcie": pcie, "chassis": chassis})
     s = v.system
     host_on = s.power_state is PowerState.ON
     bmc_up = node.manager.booted_at is None or now >= node.manager.booted_at
@@ -276,6 +280,38 @@ def derive(node: NodeState, now: datetime) -> View:
             if host_up and s.host_boot_at is not None:
                 up_min = (now - max(s.host_boot_at, f.injected_at)).total_seconds() / 60
                 dev.aer.correctable += max(0, int(up_min * float(f.params["aer_per_min"])))
+
+    # memory errors: EDAC counters start from zero every boot
+    ecc: dict[str, int] = {}
+    if host_up and s.host_boot_at is not None:
+        for f in node.active_faults("dimm_ecc_errors"):
+            since = max(f.injected_at, s.host_boot_at)
+            mins = (now - since).total_seconds() / 60
+            if mins > 0:
+                ecc[f.target] = int(mins * float(f.params["rate_per_min"]))
+
+    # NVMe drive that stops answering a while after every boot
+    nvme_dropped: set[str] = set()
+    if host_up and s.host_boot_at is not None:
+        for f in node.active_faults("nvme_drop"):
+            when = max(f.injected_at, s.host_boot_at)
+            if (now - when).total_seconds() >= float(f.params["drop_after_s"]):
+                nvme_dropped.add(f.target)
+                for dev in v.pcie.devices:
+                    if dev.slot == f.target and dev.kind == "endpoint":
+                        dev.fell_off = True
+                        dev.status = Health.CRITICAL
+                        # and the root port above it lost the link
+                        for port in v.pcie.devices:
+                            if port.bdf == dev.parent and port.link:
+                                port.link.sta_width = 0
+                                port.link.sta_speed_gts = 2.5
+
+    # PSU input
+    psu_lost = {f.target for f in node.active_faults("psu_ac_lost")}
+    for p in v.chassis.psus:
+        if p.id in psu_lost:
+            p.ac_present = False
 
     # I2C
     dead: set[tuple[int, int]] = {
@@ -327,13 +363,30 @@ def derive(node: NodeState, now: datetime) -> View:
         "coolant_out_temp",
         base["coolant_in_temp"] + (rise / flow_ratio if host_on else 0.4),
     )
-    # power: PSUs share the load, current follows input power
-    for psu in ("psu1", "psu2"):
-        pin = base[f"{psu}_pin"] if host_on else STANDBY_PSU_W / 2
+    # power: PSUs share the load, current follows input power. A PSU with no
+    # input reads 0 V in, 0 W, and the one left carries everything.
+    names = [p.id.lower() for p in v.chassis.psus]
+    working = [n for n in names if n.upper() not in psu_lost] or names
+    total = sum(base[f"{n}_pin"] for n in names) if host_on else STANDBY_PSU_W
+    for psu in names:
+        if psu.upper() in psu_lost:
+            _set(f"{psu}_vin", 0.0)
+            _set(f"{psu}_pin", 0.0)
+            _set(f"{psu}_iout", 0.0)
+            _set(f"{psu}_temp", base[f"{psu}_temp"] - 9)
+            continue
+        pin = total / len(working)
         _set(f"{psu}_pin", pin)
         _set(f"{psu}_iout", pin * PSU_EFF / PSU_VOUT)
         if not host_on:
             _set(f"{psu}_temp", base[f"{psu}_temp"] - 6)
+        elif len(working) < len(names):
+            _set(f"{psu}_temp", base[f"{psu}_temp"] + 5)
+    # the BMC reads drive temps over the drive's own management interface,
+    # so a drive that fell off the bus has no reading either
+    for sensor in v.chassis.sensors:
+        if sensor.entity in nvme_dropped and sensor.id in readings:
+            readings[sensor.id] = Reading(None, "ns")
 
     temp_failed = any(
         r.status == "fail"
@@ -393,4 +446,7 @@ def derive(node: NodeState, now: datetime) -> View:
         throttling=throttling,
         leaks=leaks,
         fw_stop=s.fw_stop if boot is BootProgress.SETUP_ENTERED else None,
+        ecc=ecc,
+        nvme_dropped=nvme_dropped,
+        psu_lost=psu_lost,
     )

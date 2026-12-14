@@ -383,3 +383,102 @@ def test_commands_cheat_sheet(store):
         "host / host",
     ):
         assert cmd in out
+
+
+# real-world failure patterns
+
+
+def test_psu_redundancy_hot_fix(store, sh, clk):
+    start("psu-redundancy")
+    out = sh("bmc", "ipmitool sel elist")[1]
+    assert "Power Supply AC lost" in out and "Redundancy Lost" in out
+    sdr = sh("bmc", "ipmitool sdr elist")[1]
+    assert "PSU2 Vin" in sdr and "0.00 Volts" in sdr
+    assert "STATUS_WORD=0x2848" in sh("bmc", "journalctl")[1]
+    assert "0x2848" in sh("bmc", "i2cget -y -f 1 0x59 0x79 w")[1]
+    lab("hw", "reseat", "PSU2")  # hot-swap, host stays up
+    clk.advance(10)
+    out = sh("bmc", "ipmitool sdr elist")[1]
+    assert "Fully Redundant" in out
+    assert "100/100" in submit("--cause", "2")
+
+
+def test_psu_redundancy_downtime_costs_points(store, sh, clk):
+    start("psu-redundancy")
+    sh("bmc", "ipmitool sel elist")
+    sh("bmc", "ipmitool sdr elist")
+    lab("power", "off")
+    lab("hw", "replace", "PSU2")
+    lab("power", "on")
+    wait_for_os(clk, store)
+    out = submit("--cause", "2")
+    assert "took the host down" in out and "reseat:PSU2 would have done it cheaper" in out
+    assert last_score(store, "psu-redundancy") == 85
+
+
+def test_ecc_reboot(store, sh, clk):
+    start("ecc-reboot")
+    sel = sh("bmc", "ipmitool sel elist")[1]
+    for text in (
+        "Correctable ECC logging limit reached",
+        "Uncorrectable ECC",
+        "Run-time critical stop",
+        "Watchdog 2 OS Watchdog | Hard reset",
+    ):
+        assert text in sel, text
+    assert "Hard reset" not in sel.split("Uncorrectable ECC")[0]  # in the right order
+    dm = sh("host", "dmesg")[1]
+    assert "BERT: Error records from previous boot" in dm
+    assert "multi-bit ECC" in dm
+    assert "Kernel panic" not in dm  # gone with the old boot
+    assert "CE memory read error on CPU_SrcID#0_MC#0_Chan#2_DIMM#0" in dm
+    assert "Chan#2_DIMM#0" in sh("host", "edac-util")[1]
+    assert "CPU0 channel 2" in " ".join(lab("hw", "parts").output.split())
+    lab("power", "off")
+    clk.advance(30)
+    lab("hw", "replace", "DIMM_A3")
+    lab("power", "on")
+    wait_for_os(clk, store)
+    clk.advance(600)
+    assert "No errors to report" in sh("host", "edac-util")[1]
+    assert "100/100" in submit("--cause", "3")
+
+
+def test_ecc_reseat_doesnt_help(store, sh, clk):
+    start("ecc-reboot")
+    sh("bmc", "ipmitool sel elist")
+    lab("power", "off")
+    lab("hw", "reseat", "DIMM_A3")
+    lab("power", "on")
+    wait_for_os(clk, store)
+    clk.advance(300)
+    assert "Corrected Errors" in sh("host", "edac-util")[1]
+    out = submit("--cause", "3")
+    assert "Not fixed" in out and "reseat DIMM_A3 didn't fix anything" in out
+
+
+def test_nvme_readonly(store, sh, clk):
+    start("nvme-readonly")
+    dm = sh("host", "dmesg")[1]
+    assert "CSTS=0xffffffff" in dm and "Remounting filesystem read-only" in dm
+    assert "(rev ff)" in sh("host", "lspci")[1]
+    assert "Unknown header type 7f" in sh("host", "lspci -vv -s 5e:00.0")[1]
+    assert "Width x0" in sh("host", "lspci -vv -s 5d:00.0")[1]
+    assert "nvme0n1" not in sh("host", "lsblk")[1]
+    assert "/dev/nvme0n1" not in sh("host", "nvme list")[1]
+    assert "NVMe0 Temp       | 0Bh | ns" in sh("bmc", "ipmitool sdr elist")[1]
+    # a reboot brings it back for a while
+    lab("power", "cycle")
+    wait_for_os(clk, store)
+    assert "/dev/nvme0n1" in sh("host", "nvme list")[1]
+    assert "media_errors" in sh("host", "nvme smart-log /dev/nvme0")[1]
+    clk.advance(1800)
+    assert "(rev ff)" in sh("host", "lspci")[1]
+    # the fix
+    lab("power", "force-off")
+    lab("hw", "reseat", "SLOT1")
+    lab("power", "on")
+    wait_for_os(clk, store)
+    clk.advance(2400)
+    assert "(rev ff)" not in sh("host", "lspci")[1]
+    assert "100/100" in submit("--cause", "3")
