@@ -461,7 +461,7 @@ CHEAT_SHEET = """\
   lab hw replace PART          swap in a new one (dead part)
   Parts that aren't hot-swap need the host off first.
 
-[bold]3. lab console bmc[/bold]  (login admin / admin, Ctrl+C to leave)
+[bold]3. lab console bmc[/bold]  (login admin / admin, type exit to leave)
   ipmitool sel elist           event log: what happened and when. Read this first
   ipmitool sdr elist           every sensor and its reading
   ipmitool sdr type "Cooling Device"   coolant flow, pressure, leak sensors
@@ -471,7 +471,7 @@ CHEAT_SHEET = """\
   i2cdetect -y BUS             which chips answer on a bus (-- = nothing there)
   i2cget / i2cdump             read a chip's registers
 
-[bold]4. lab console host[/bold]  (login host / host, Ctrl+C to leave)
+[bold]4. lab console host[/bold]  (login host / host, type exit to leave)
   lspci                        PCIe devices
   lspci -vv -s 3b:00.0         one device in detail, LnkCap vs LnkSta = link width
   dmesg                        kernel log (dmesg --level=err,warn for problems)

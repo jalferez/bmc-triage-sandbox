@@ -86,7 +86,7 @@ The three places you type:
 | `lab console bmc` | `admin` / `admin` | `ipmitool`, `journalctl`, `i2cdetect` |
 | `lab console host` | `host` / `host` | `lspci`, `dmesg`, `efibootmgr` |
 
-Ctrl+C gets you out of a console. After the tutorial, a ticket looks like this:
+Type `exit` (or Ctrl+D) to get out of a console and back to your terminal. After the tutorial, a ticket looks like this:
 
 ```
 NIC slow after a drive swap  (nic-x8, easy)

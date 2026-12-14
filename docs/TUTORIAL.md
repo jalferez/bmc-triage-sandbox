@@ -24,8 +24,11 @@ There are three places, and it matters which one you're in.
 | The BMC | `lab console bmc`, login `admin` / `admin` | event log, sensors, BMC logs, I2C | `root@node01-bmc:~#` |
 | The host (Linux) | `lab console host`, login `host` / `host` | PCIe devices, kernel log, boot entries | `host@node01:~$` |
 
-**Ctrl+C** leaves a console and drops you back in your WSL terminal. The
-`lab ...` commands only work in your WSL terminal, not inside a console.
+To leave a console, type **`exit`** (or press **Ctrl+D**) at its prompt. That
+drops you back in your WSL terminal, venv still active. Ctrl+C does *not*
+leave once you're logged in, it just cancels the line you're typing (it only
+works to bail out during the boot text or at the login prompt). The `lab ...`
+commands only work in your WSL terminal, not inside a console.
 
 If you forget a command, run `lab scenario commands` in your WSL terminal.
 It prints a cheat sheet of everything.
@@ -137,7 +140,7 @@ i2cdetect -y 3
 0x49 and 0x50 answer (`UU`). 0x48 shows `--`: the chip isn't answering at
 all. It's dead, not just reading wrong.
 
-Press **Ctrl+C** to leave the BMC.
+Type **`exit`** to leave the BMC.
 
 ## Step 3: look at the host
 
@@ -187,7 +190,7 @@ sbxnic 0000:3b:00.1: PCIe Bus Error: severity=Corrected, type=Physical Layer, (R
 A card that half-trains and throws physical layer errors right after someone
 worked in the rack is almost always a card that isn't fully seated.
 
-Press **Ctrl+C** to leave the host.
+Type **`exit`** to leave the host.
 
 ## Step 4: work out what to fix
 
@@ -244,7 +247,7 @@ lab console host
 lspci -vv -s 3b:00.0     # LnkSta: Speed 16GT/s, Width x16
 ```
 
-Ctrl+C, then:
+`exit`, then:
 
 ```bash
 lab console bmc
@@ -252,7 +255,7 @@ ipmitool sdr elist       # Inlet Temp has a reading again
 journalctl | grep -i failsafe   # "leaving failsafe, CPU power cap removed"
 ```
 
-Ctrl+C.
+`exit`.
 
 ## Step 7: submit
 

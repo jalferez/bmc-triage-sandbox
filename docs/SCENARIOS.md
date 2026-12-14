@@ -112,7 +112,7 @@ cooling parts `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`,
 | `ipmitool fru print` | Part numbers and serials |
 | `reboot` | Reboot the BMC |
 
-Ctrl+C to leave.
+Type `exit` (or Ctrl+D) to leave.
 
 ### Inside the host (`lab console host`, login `host` / `host`)
 
@@ -127,7 +127,7 @@ Ctrl+C to leave.
 | `ipmitool sel elist` | The BMC event log, from the host side |
 | `reboot`, `poweroff` | |
 
-Ctrl+C to leave.
+Type `exit` (or Ctrl+D) to leave.
 
 ### During host boot (on `lab console host`)
 

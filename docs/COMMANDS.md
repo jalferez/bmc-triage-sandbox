@@ -79,7 +79,8 @@ is recorded.
 Console notes:
 
 - Boot output plays at real speed. A BMC boot takes about 30 seconds, a host
-  boot about 30 seconds. Ctrl+C leaves a console at any time.
+  boot about 30 seconds. Ctrl+C skips out while boot output is playing or at
+  the login prompt. Once you are logged in, type `exit` (or Ctrl+D) to leave.
 - During host POST press **F2** (or Del/Esc) for Setup, **F11** for the Boot
   Manager, **F12** to try network boot first. See [section 8](#8-host-firmware).
 - If the BMC reboots (or the host goes down) while you're logged in, the

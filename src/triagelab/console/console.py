@@ -57,7 +57,7 @@ Sandbox BMC shell. Tools available here:
   journalctl [-b] [-n N] [-u UNIT] [-p err]
   reboot                            reboots the BMC
 Full list: docs/COMMANDS.md in the repo.
-Type `exit` to log out.
+Type `exit` (or Ctrl+D) to log out and go back to your terminal.
 """,
     "host": """
 node01 shell. Tools available here:
@@ -70,7 +70,7 @@ node01 shell. Tools available here:
   systemctl reboot --firmware-setup    reboot straight into Setup
   reboot | poweroff | shutdown [-r|-h] now
 During POST on this console: F2/Del = Setup, F11 = Boot Manager, F12 = network boot.
-Type `exit` to log out.
+Type `exit` (or Ctrl+D) to log out and go back to your terminal.
 """,
 }
 
