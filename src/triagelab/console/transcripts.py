@@ -203,6 +203,7 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], str]:
         (0.3, f"{s.model}   Serial: {s.serial}"),
         (0.4, ""),
         (0.6, POST_KEYS_LINE),
+        (0.6, "(no F-keys? s = Setup, b = Boot Manager, n = Network Boot)"),
         (0.7, ""),
     ]
     for i, c in enumerate(s.cpus):

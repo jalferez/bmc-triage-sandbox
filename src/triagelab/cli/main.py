@@ -481,7 +481,7 @@ CHEAT_SHEET = """\
   edac-util -v                 memory errors per DIMM since this boot
   ipmitool sel elist           the BMC's event log, from the host side
   reboot / poweroff
-  During POST: F2 = Setup, F11 = Boot Manager (UEFI shell is in there)
+  During POST: F2 or s = Setup, F11 or b = Boot Manager (UEFI shell is in there)
 
 [bold]5. Redfish, from inside lab console bmc[/bold]
   curl -k -u admin:admin https://localhost/redfish/v1/Systems/1

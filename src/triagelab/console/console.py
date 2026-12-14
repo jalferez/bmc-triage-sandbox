@@ -83,7 +83,7 @@ node01 shell. Tools available here:
   edac-util [-v]      memory error counts per DIMM (since this boot)
   systemctl reboot --firmware-setup    reboot straight into Setup
   reboot | poweroff | shutdown [-r|-h] now
-During POST on this console: F2/Del = Setup, F11 = Boot Manager, F12 = network boot.
+During POST on this console: F2/Del/s = Setup, F11/b = Boot Manager, F12/n = network boot.
 Type `exit` (or Ctrl+D) to log out and go back to your terminal.
 """,
 }
@@ -103,8 +103,17 @@ _KEYS = {
     "\x1b[12~": "setup",  # F2 (some terminals)
     "\x1b[3~": "setup",  # Delete
     "\x1b": "setup",  # Esc
+    "\x7f": "setup",  # Mac "delete" (sends backspace)
     "\x1b[23~": "bootmgr",  # F11
     "\x1b[24~": "pxe",  # F12
+    # F11 is fullscreen in Windows Terminal and Show Desktop on a Mac,
+    # so plain keys do the same thing on any keyboard
+    "s": "setup",
+    "S": "setup",
+    "b": "bootmgr",
+    "B": "bootmgr",
+    "n": "pxe",
+    "N": "pxe",
 }
 
 
@@ -246,7 +255,8 @@ def run_shell(store: Store, kind: str) -> int:
     )
     print(f"Last login: {clock.now():%a %b %d %H:%M:%S %Y} on ttyS{'4' if kind == 'bmc' else '0'}")
     print(MOTD[kind])
-    env = dict(os.environ, TRIAGELAB_DB=str(store.path))
+    # macOS ships bash 3.2, which nags about zsh on every interactive start
+    env = dict(os.environ, TRIAGELAB_DB=str(store.path), BASH_SILENCE_DEPRECATION_WARNING="1")
     code = subprocess.call(["bash", "--rcfile", str(rc), "-i"], env=env)
     if code == 128 + 1:  # SIGHUP: the machine went down and dropped us
         return 0
