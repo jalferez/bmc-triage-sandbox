@@ -25,6 +25,7 @@ from triagelab.core.models import I2cDevice, NodeState, SensorKind
 
 VOUT_MODE_EXP = -9  # LINEAR16 exponent reported in VOUT_MODE (0x20)
 
+PSU_FAN_SHUTDOWN_STATUS = 0x0C44  # FANS, POWER_GOOD#, OFF, TEMPERATURE
 _PMBUS_STATIC = {0x19: 0xB0, 0x98: 0x22}  # CAPABILITY, PMBUS_REVISION
 
 
@@ -69,7 +70,8 @@ def _sensor_at(view: View, bus: int, addr: int, reg: int) -> float | None:
     for s in view.node.chassis.sensors:
         src = s.source
         if src and (src.bus, src.addr, src.reg) == (bus, addr, reg):
-            return view.reading(s.id).value
+            # the chip's own value, even when the BMC shows something else
+            return view.raw.get(s.id, view.reading(s.id).value)
     return None
 
 
@@ -119,6 +121,21 @@ def _pmbus_words(view: View, bus: int, addr: int, dev: I2cDevice) -> dict[int, i
         words[0x96] = linear11(pin * 0.94)
         words[0x97] = linear11(pin)
     words[0x79] = 0x0000  # STATUS_WORD, all clear
+    temp = _sensor_at(view, bus, addr, 0x8D) or 0.0
+    if dev.fru in view.psu_failed:
+        # fan fault, over temperature fault, output off, power not good
+        words[0x79] = PSU_FAN_SHUTDOWN_STATUS
+        words[0x81] = 0x80  # STATUS_FANS_1_2: fan 1 fault
+        words[0x7D] = 0x80  # STATUS_TEMPERATURE: OT fault
+        words[0x78] = 0x44  # STATUS_BYTE: OFF + TEMPERATURE
+    elif dev.fru in view.psu_warn:
+        words[0x79] = 0x0400 | (0x0004 if temp >= 65 else 0)  # FANS (+ TEMPERATURE)
+        words[0x81] = 0x80
+        words[0x7D] = 0x40 if temp >= 65 else 0x00  # OT warning
+        words[0x78] = 0x04 if temp >= 65 else 0x00
+    elif dev.fru in view.psu_updating:
+        words[0x79] = 0x0840  # POWER_GOOD# + OFF: output off while it flashes
+        words[0x78] = 0x40
     if dev.fru in view.psu_lost:
         # no input: INPUT, POWER_GOOD#, OFF and VIN_UV bits; STATUS_INPUT says VIN_UV_FAULT
         words[0x79] = 0x2848

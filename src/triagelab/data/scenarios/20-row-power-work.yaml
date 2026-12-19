@@ -1,0 +1,56 @@
+id: row-power-work
+title: After the row power work
+difficulty: expert
+skills: [power, boot, sensors, logs, judgment]
+par: 10m
+brief: |
+  TICKET 4733  node01  P1
+  Opened by: DC ops
+
+  Row 3 power work last night: feed A was switched to the new PDU, then
+  both feeds were cut for ten minutes for the breaker swap. node01 is the
+  only node in the row that isn't back in the cluster. The tech who did the
+  cabling has left for the day.
+
+  We want node01 back AND healthy enough that the next power event doesn't
+  take it out again.
+elapsed: 9h
+events:
+  - at: 0
+    fault: {type: cmos_battery, target: CMOS_BATTERY, params: {volts: 2.42}}
+  - at: 50m
+    fault: {type: psu_ac_lost, target: PSU1}
+  - at: 1h
+    ac: lost
+  - at: 1h10m
+    ac: restored
+checks: [faults, host_os, boots]
+evidence: [sel, sensors]
+prefer: [reseat:PSU1, replace:CMOS_BATTERY]
+root_cause:
+  question: Why is node01 not back, and what would take it out next time?
+  choices:
+    - the BIOS was updated during the work and loaded defaults
+    - the CMOS battery is flat so the outage wiped the boot order (it lands in the UEFI shell), and PSU1 got no AC after the move to the new PDU, so it runs on one supply
+    - PSU1 is dead and the host can't boot on one supply
+    - the boot disk died in the outage
+  answer: 2
+hints:
+  - Two separate problems. One stops it booting, one is waiting to bite next time.
+  - "SEL and sensors on the BMC: VBAT, and both PSUs' Vin."
+  - Replacing the battery needs the host off. Reseating a PSU cord doesn't. Then fix the boot order.
+debrief: |
+  It doesn't boot because the CMOS battery is flat (VBAT about 2.4 V,
+  below the 2.6 V critical threshold). With both feeds off the board went
+  fully dark, the BIOS settings were lost ("CMOS checksum error - Defaults
+  loaded" on POST), the defaults put PXE first, and it ended in the UEFI
+  shell.
+
+  The other problem started before the outage: when feed A moved to the new
+  PDU, PSU1 never got AC back ("PSU1 Status: Power Supply AC lost", Vin 0 V,
+  Redundancy Lost). The host runs fine on PSU2, which is why nobody noticed.
+  The next time feed B drops, node01 goes down hard.
+
+  Reseat PSU1's cord (hot-swap), replace the battery with the host off, set
+  the boot order back. Order matters a little: get PSU1 back before you take
+  the host down, so you're not working on a box with one supply.

@@ -26,12 +26,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from triagelab.core import actions, runtime
+from triagelab.core import actions, eventsvc, firmware, runtime
 from triagelab.core.actions import ActionError
-from triagelab.core.models import IpmiUser, LogName, NodeState
+from triagelab.core.models import IpmiUser, NodeState
 from triagelab.core.runtime import Session
 from triagelab.core.store import Store, StoreNotInitialized
 from triagelab.redfish import resources as r
+from triagelab.redfish import updates as u
 from triagelab.redfish.errors import RedfishError, not_found, success
 from triagelab.tools.ipmi.system import sel_sensor_number
 
@@ -545,7 +546,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         return _found(r.log_service(s.node, s.view, log_id), "LogService", log_id)
 
     def _entries(s: Session, log_id: str):
-        return s.tx.list_log(LogName.SEL if log_id == "SEL" else LogName.EVENT)
+        return s.tx.list_log(r.LOG_SOURCE[log_id])
 
     def _entry(s: Session, log_id: str, e) -> dict:
         num = sel_sensor_number(s.node, e) if log_id == "SEL" else None
@@ -607,6 +608,117 @@ def create_app(store: Store | None = None) -> FastAPI:
 
         def fn(s, _c):
             s.record(actions.reset_bmc(s.tx, s.node, s.now))
+            return success()
+
+        return run(request, CONFIGURE_MANAGER, fn)
+
+    # firmware
+
+    @get(u.UPDATE)
+    def update_service(s):
+        return u.update_service(s.node)
+
+    @get(u.INVENTORY)
+    def firmware_inventory(s):
+        return u.firmware_inventory(s.node)
+
+    @get(f"{u.INVENTORY}/{{item}}")
+    def inventory_item(s, item):
+        return _found(u.inventory_item(s.node, s.view, item), "SoftwareInventory", item)
+
+    @app.post(f"{u.UPDATE}/Actions/UpdateService.SimpleUpdate")
+    async def simple_update(request: Request):
+        body = await _body(request)
+        action = "UpdateService.SimpleUpdate"
+        image = body.get("ImageURI")
+        if not isinstance(image, str):
+            raise RedfishError(400, "ActionParameterMissing", action, "ImageURI")
+        targets = body.get("Targets", [])
+        if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets):
+            raise RedfishError(400, "PropertyValueTypeError", targets, "Targets")
+        proto = body.get("TransferProtocol")
+        if proto is not None and proto not in ("HTTP", "HTTPS"):
+            raise RedfishError(400, "ActionParameterValueNotInList", proto, "TransferProtocol",
+                               action)  # fmt: skip
+
+        def fn(s, _c):
+            psu_ok = {p.id: p.id not in s.view.psu_off for p in s.node.chassis.psus}
+            try:
+                task = firmware.start(s.tx, s.node, s.now, image, targets, psu_ok)
+            except firmware.UpdateError as e:
+                code = 409 if e.conflict else 400
+                raise RedfishError(code, "GeneralError", detail=str(e)) from None
+            if task.state == "Running":
+                s.tx.audit(s.now, "fw", f"firmware:{task.component}")
+            return task
+
+        task = run(request, CONFIGURE_MANAGER, fn)
+        where = f"{u.TASKS}/{task.id}"
+        return PrettyJSON(u.task(task, task.created), status_code=202, headers={"Location": where})
+
+    @get(f"{r.V1}/TaskService")
+    def task_service(s):
+        return u.task_service(s.node, s.now)
+
+    @get(u.TASKS)
+    def tasks(s):
+        return u.tasks(s.node)
+
+    @get(f"{u.TASKS}/{{tid}}")
+    def task(s, tid):
+        t = next((x for x in s.node.updates.tasks if str(x.id) == tid), None)
+        return u.task(_found(t, "Task", tid), s.now)
+
+    # events
+
+    @get(r.EVENTS)
+    def event_service(s):
+        return r.event_service()
+
+    @get(f"{r.EVENTS}/Subscriptions")
+    def subscriptions(s):
+        return _collection(
+            f"{r.EVENTS}/Subscriptions", "EventDestinationCollection.EventDestinationCollection",
+            "Event Subscriptions", list(eventsvc.subscriptions(s.tx)),
+        )  # fmt: skip
+
+    @get(f"{r.EVENTS}/Subscriptions/{{sid}}")
+    def subscription(s, sid):
+        sub = eventsvc.subscriptions(s.tx).get(sid)
+        return r.event_destination(sid, _found(sub, "EventDestination", sid))
+
+    @app.post(f"{r.EVENTS}/Subscriptions")
+    async def subscribe(request: Request):
+        body = await _body(request)
+
+        def fn(s, _c):
+            try:
+                return eventsvc.subscribe(s.tx, s.now, body)
+            except eventsvc.SubscriptionError as e:
+                raise RedfishError(400, "GeneralError", detail=str(e)) from None
+
+        sid, sub = run(request, CONFIGURE_MANAGER, fn)
+        return PrettyJSON(
+            r.event_destination(sid, sub),
+            status_code=201,
+            headers={"Location": f"{r.EVENTS}/Subscriptions/{sid}"},
+        )
+
+    @app.delete(f"{r.EVENTS}/Subscriptions/{{sid}}")
+    async def unsubscribe(request: Request, sid: str):
+        def fn(s, _c):
+            if not eventsvc.unsubscribe(s.tx, sid):
+                raise not_found("EventDestination", sid)
+            return success()
+
+        return run(request, CONFIGURE_MANAGER, fn)
+
+    @app.post(f"{r.EVENTS}/Actions/EventService.SubmitTestEvent")
+    async def test_event(request: Request):
+        body = await _body(request)
+
+        def fn(s, _c):
+            eventsvc.submit_test_event(s.tx, s.now, body)
             return success()
 
         return run(request, CONFIGURE_MANAGER, fn)

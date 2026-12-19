@@ -6,6 +6,7 @@ import shlex
 from collections.abc import Callable
 from pathlib import Path
 
+from triagelab.core import netcheck
 from triagelab.tools.common import Disconnected, Env, Usage
 from triagelab.tools.ipmi import misc, network, sensors, system
 from triagelab.tools.ipmi.common import Cmd
@@ -135,6 +136,13 @@ def _check_lan_login(env: Env, opts: dict[str, str]) -> None:
         m = s.node.manager
         if host not in (m.ip_address, "localhost", "127.0.0.1", "node01-bmc") or not m.lan_access:
             raise Usage("Error: Unable to establish IPMI v2 / RMCP+ session")
+        local = env.ctx == "bmc" and host in ("localhost", "127.0.0.1")
+        if not local and not netcheck.bmc_reachable(s.node):
+            # nothing answers on the network: ipmitool retries, then gives up
+            raise Usage(
+                "Error: Unable to establish IPMI v2 / RMCP+ session\n"
+                "(no reply from the BMC on the network)"
+            )
         ok = any(
             u.enabled and u.name == user and u.password == pw and u.privilege != "NO ACCESS"
             for u in m.users

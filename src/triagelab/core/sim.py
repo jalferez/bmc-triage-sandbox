@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from triagelab.core import bootlog, hwerrors
+from triagelab.core import bootlog, firmware, hwerrors
 from triagelab.core.bootlog import journal
 from triagelab.core.derive import OS_BOOT_OFFSET_S, View, derive
 from triagelab.core.models import (
@@ -181,6 +181,18 @@ def _boot_events(tx: Tx, node: NodeState, view: View) -> None:
             for level, msg in hwerrors.bert_lines(slot):
                 _dmesg(tx, s.host_boot_at + timedelta(seconds=1.31), msg, level)
         node.sim.bert_pending = []
+        for fid in node.sim.pcie_bert:
+            f = next((x for x in node.faults if x.id == fid), None)
+            if f is None:
+                continue
+            port, dev = _fatal_devices(node, f)
+            who = port if _fatal_link(f) else dev
+            lines = hwerrors.pcie_bert_lines(
+                who.bdf, (who.vendor_id, who.device_id), who.class_code, f.target, _fatal_link(f)
+            )
+            for level, msg in lines:
+                _dmesg(tx, s.host_boot_at + timedelta(seconds=1.33), msg, level)
+        node.sim.pcie_bert = []
         node.sim.aer_logged = {}
         node.sim.throttle_events = {}
     if new is BootProgress.OS_RUNNING:
@@ -534,6 +546,164 @@ def _nvme_events(tx: Tx, node: NodeState, view: View) -> None:
             _dmesg(tx, done + timedelta(seconds=off), msg, level)
 
 
+# PSU faults other than AC: dead fan, firmware update
+
+
+def _psu_state_events(tx: Tx, node: NodeState, view: View) -> None:
+    sim = node.sim
+    for psu in node.chassis.psus:
+        pid = psu.id
+        if pid in view.psu_failed:
+            new = "failed"
+        elif pid in view.psu_updating:
+            new = "updating"
+        elif pid in view.psu_warn:
+            new = "warn"
+        else:
+            new = "ok"
+        old = sim.psu_fail.get(pid, "ok")
+        if old == new:
+            continue
+        sim.psu_fail = {**sim.psu_fail, pid: new}
+        status = {"sensor": f"{pid} Status", "sensor_type": "Power Supply"}
+        redund = {"sensor": "PSU Redundancy", "sensor_type": "Power Supply"}
+        t = view.now
+        if old == "warn" and new == "ok":
+            _sel(tx, t, "Predictive failure", Severity.OK, direction="Deasserted", **status)
+        if old in ("failed", "updating"):
+            if old == "failed":
+                _sel(tx, t, "Failure detected", Severity.OK, direction="Deasserted", **status)
+            _sel(tx, t, "Fully Redundant", Severity.OK, direction="Asserted", **redund)
+            tx.append_log(journal(t, "sbx-sensord", 412, f"{pid}: output on, STATUS_WORD=0x0000"))
+        if new == "warn":
+            _sel(tx, t, "Predictive failure", Severity.WARNING, direction="Asserted", **status)
+            tx.append_log(
+                journal(
+                    t,
+                    "sbx-sensord",
+                    412,
+                    f"{pid}: STATUS_WORD=0x0400 STATUS_FANS_1_2=0x80 (fan 1 fault), "
+                    "output still on",
+                    Severity.WARNING,
+                )
+            )
+        elif new == "failed":
+            _sel(tx, t, "Failure detected", Severity.CRITICAL, direction="Asserted", **status)
+            _sel(tx, t, "Redundancy Lost", Severity.CRITICAL, direction="Asserted", **redund)
+            tx.append_log(
+                journal(
+                    t,
+                    "sbx-sensord",
+                    412,
+                    f"{pid}: STATUS_WORD=0x0c44 STATUS_TEMPERATURE=0x80 (OT_FAULT) "
+                    "STATUS_FANS_1_2=0x80: over temperature, output shut down",
+                    Severity.CRITICAL,
+                )
+            )
+            tx.append_log(
+                journal(
+                    t,
+                    "sbx-powerctl",
+                    330,
+                    "power redundancy lost: running on one PSU, no headroom for another failure",
+                    Severity.WARNING,
+                )
+            )
+        elif new == "updating":
+            _sel(tx, t, "Redundancy Lost", Severity.WARNING, direction="Asserted", **redund)
+            tx.append_log(journal(t, "sbx-powerctl", 330, f"{pid} output off for firmware update"))
+
+
+# fatal PCIe errors
+
+
+def _fatal_link(f) -> bool:
+    return f.params.get("part") == "RISER1"
+
+
+def _fatal_devices(node: NodeState, f):
+    dev = next(d for d in node.pcie.devices if d.slot == f.target and d.kind == "endpoint")
+    port = next(d for d in node.pcie.devices if d.bdf == dev.parent)
+    return port, dev
+
+
+def _pcie_fatal_events(tx: Tx, node: NodeState, view: View) -> None:
+    from triagelab.core import actions  # actions imports derive, keep this local
+
+    sim, s = node.sim, node.system
+    if not view.host_up or s.host_boot_at is None:
+        return
+    for f in node.active_faults("pcie_fatal"):
+        if sim.fatal_boot.get(f.id) == s.host_boot_at:
+            continue
+        when = max(f.injected_at, s.host_boot_at) + timedelta(
+            seconds=float(f.params["crash_after_s"])
+        )
+        if view.now < when:
+            continue
+        port, dev = _fatal_devices(node, f)
+        link = _fatal_link(f)
+        driver = dev.driver or "pci"
+        for i, (level, msg) in enumerate(
+            hwerrors.pcie_warning_lines(port.bdf, dev.bdf, driver, link)
+        ):
+            _dmesg(tx, when - timedelta(seconds=75 - i * 0.001), msg, level)
+        for level, msg in hwerrors.pcie_fatal_lines(
+            port.bdf,
+            dev.bdf,
+            driver,
+            (dev.vendor_id, dev.device_id),
+            (port.vendor_id, port.device_id),
+            link,
+        ):
+            _dmesg(tx, when, msg, level)
+        who = port if link else dev
+        bus, rest = who.bdf[5:].split(":")
+        devfn = rest.split(".")
+        _sel(
+            tx,
+            when,
+            f"Bus Fatal Error (bus {bus} dev {devfn[0]} fn {devfn[1]})",
+            Severity.CRITICAL,
+            direction="Asserted",
+            sensor="PCIe Bus",
+            sensor_type="Critical Interrupt",
+            data={"bdf": who.bdf},
+        )
+        _sel(
+            tx,
+            when + timedelta(seconds=1),
+            "Run-time critical stop",
+            Severity.CRITICAL,
+            direction="Asserted",
+            sensor="OS Status",
+            sensor_type="OS Critical Stop",
+        )
+        _sel(
+            tx,
+            when + timedelta(seconds=1),
+            "Hard reset",
+            Severity.CRITICAL,
+            direction="Asserted",
+            sensor="OS Watchdog",
+            sensor_type="Watchdog 2",
+        )
+        tx.append_log(
+            journal(
+                when + timedelta(seconds=1),
+                "sbx-powerctl",
+                330,
+                "host watchdog expired, no heartbeat from the OS: hard resetting the host",
+                Severity.CRITICAL,
+            )
+        )
+        sim.fatal_boot = {**sim.fatal_boot, f.id: s.host_boot_at}
+        sim.fatal_count = {**sim.fatal_count, f.id: sim.fatal_count.get(f.id, 0) + 1}
+        sim.pcie_bert = [*sim.pcie_bert, f.id]
+        actions.crash_reset(tx, node, view.now, "watchdog expiration")
+        return
+
+
 def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
     m = node.manager
     if m.state is ManagerState.REBOOTING and view.bmc_up:
@@ -548,6 +718,7 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
     last = node.sim_last_tick or now
     view = None
     for t in _steps(last, now):
+        firmware.advance(tx, node, t)
         view = derive(node, t)
         _bmc_events(tx, node, view)
         _boot_events(tx, node, view)
@@ -557,10 +728,12 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
             _leak_events(tx, node, view)
         if view.bmc_up:
             _psu_events(tx, node, view)
+            _psu_state_events(tx, node, view)
         _aer_events(tx, node, view)
         _throttle_events(tx, node, view)
         _ecc_events(tx, node, view)
         _nvme_events(tx, node, view)
+        _pcie_fatal_events(tx, node, view)
     node.sim_last_tick = now
     assert view is not None
     return derive(node, now)

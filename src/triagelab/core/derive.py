@@ -12,6 +12,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from triagelab.core import firmware
 from triagelab.core.faults import parse_i2c_target
 from triagelab.core.models import (
     BootProgress,
@@ -138,6 +139,12 @@ class View:
     ecc: dict[str, int] = field(default_factory=dict)  # DIMM slot -> corrected errors this boot
     nvme_dropped: set[str] = field(default_factory=set)  # slots whose drive fell off the bus
     psu_lost: set[str] = field(default_factory=set)  # PSUs with no AC input
+    psu_off: set[str] = field(default_factory=set)  # PSUs not giving power, for any reason
+    psu_failed: set[str] = field(default_factory=set)  # shut down on a fault (AC is fine)
+    psu_warn: set[str] = field(default_factory=set)  # running, but with a fan fault
+    psu_updating: set[str] = field(default_factory=set)  # flashing firmware, output off
+    # what the chip really holds, where the BMC shows something else (firmware bug)
+    raw: dict[str, float] = field(default_factory=dict)
 
     @property
     def leak_wet(self) -> list[str]:
@@ -238,6 +245,26 @@ def _leaks(node: NodeState, now: datetime, bmc_up: bool, dead: set) -> dict[str,
     return out
 
 
+def _psu_fans(node: NodeState, now: datetime) -> tuple[set[str], set[str], dict[str, float]]:
+    """PSUs with a dead fan: (shut down, still running hot, temperature rise)."""
+    failed, warn, heat = set(), set(), {}
+    for f in node.active_faults("psu_fan_fail"):
+        sensor = next((x for x in node.chassis.sensors if x.id == f"{f.target.lower()}_temp"), None)
+        if sensor is None:
+            continue
+        rise, tau, trip = (float(f.params[k]) for k in ("rise_c", "tau_s", "trip_c"))
+        need = trip - sensor.base
+        t = max(0.0, (now - f.injected_at).total_seconds())
+        t_trip = -tau * math.log(1 - need / rise) if rise > need > 0 else math.inf
+        if t >= t_trip:
+            failed.add(f.target)
+            heat[f.target] = need * math.exp(-(t - t_trip) / 300.0)  # off, cooling down
+        else:
+            warn.add(f.target)
+            heat[f.target] = rise * (1 - math.exp(-t / tau))
+    return failed, warn, heat
+
+
 def derive(node: NodeState, now: datetime) -> View:
     # only DIMM status, a couple of system fields and the PCIe devices get
     # changed below, so only those are copied. Everything else in v is shared
@@ -281,6 +308,17 @@ def derive(node: NodeState, now: datetime) -> View:
                 up_min = (now - max(s.host_boot_at, f.injected_at)).total_seconds() / 60
                 dev.aer.correctable += max(0, int(up_min * float(f.params["aer_per_min"])))
 
+    # fatal PCIe errors so far (each one crashed the host)
+    for f in node.faults:
+        if f.type != "pcie_fatal":
+            continue
+        n = node.sim.fatal_count.get(f.id, 0)
+        if not n:
+            continue
+        for dev in v.pcie.devices:
+            if dev.slot == f.target and dev.kind == "endpoint" and not f.resolved:
+                dev.status = Health.WARNING
+
     # memory errors: EDAC counters start from zero every boot
     ecc: dict[str, int] = {}
     if host_up and s.host_boot_at is not None:
@@ -312,6 +350,9 @@ def derive(node: NodeState, now: datetime) -> View:
     for p in v.chassis.psus:
         if p.id in psu_lost:
             p.ac_present = False
+    psu_updating = firmware.psu_updating(node, now)
+    psu_failed, psu_warn, psu_heat = _psu_fans(node, now)
+    psu_off = psu_lost | psu_updating | psu_failed
 
     # I2C
     dead: set[tuple[int, int]] = {
@@ -366,14 +407,18 @@ def derive(node: NodeState, now: datetime) -> View:
     # power: PSUs share the load, current follows input power. A PSU with no
     # input reads 0 V in, 0 W, and the one left carries everything.
     names = [p.id.lower() for p in v.chassis.psus]
-    working = [n for n in names if n.upper() not in psu_lost] or names
+    working = [n for n in names if n.upper() not in psu_off] or names
     total = sum(base[f"{n}_pin"] for n in names) if host_on else STANDBY_PSU_W
     for psu in names:
-        if psu.upper() in psu_lost:
-            _set(f"{psu}_vin", 0.0)
+        pid = psu.upper()
+        if pid in psu_off:
+            if pid in psu_lost:
+                _set(f"{psu}_vin", 0.0)
             _set(f"{psu}_pin", 0.0)
             _set(f"{psu}_iout", 0.0)
-            _set(f"{psu}_temp", base[f"{psu}_temp"] - 9)
+            _set(f"{psu}_temp", base[f"{psu}_temp"] - (3 if pid in psu_updating else 9))
+            if pid in psu_heat:
+                _set(f"{psu}_temp", base[f"{psu}_temp"] + psu_heat[pid])
             continue
         pin = total / len(working)
         _set(f"{psu}_pin", pin)
@@ -382,6 +427,19 @@ def derive(node: NodeState, now: datetime) -> View:
             _set(f"{psu}_temp", base[f"{psu}_temp"] - 6)
         elif len(working) < len(names):
             _set(f"{psu}_temp", base[f"{psu}_temp"] + 5)
+        if pid in psu_heat:
+            _set(f"{psu}_temp", base[f"{psu}_temp"] + psu_heat[pid])
+    for f in node.active_faults("cmos_battery"):
+        _set("vbat", float(f.params["volts"]))
+    # stuck sensors: same number every time, no noise
+    stuck: dict[str, float] = {}
+    for f in node.active_faults("sensor_stuck"):
+        r = readings.get(f.target)
+        if r is None or r.value is None:
+            continue
+        stuck[f.target] = r.value  # what it should have read
+        val = f.params.get("value")
+        r.value = float(val) if val is not None else base[f.target]
     # the BMC reads drive temps over the drive's own management interface,
     # so a drive that fell off the bus has no reading either
     for sensor in v.chassis.sensors:
@@ -399,11 +457,20 @@ def derive(node: NodeState, now: datetime) -> View:
     ) in ("c_low", "nr_low")
     failsafe = host_on and (temp_failed or flow_bad or COOLANT_MON in dead)
 
+    raw: dict[str, float] = {}
     for sid, r in readings.items():
         if r.value is None:
             continue
         sensor = v.sensor(sid)
-        if r.value != 0.0:
+        if sid in stuck:
+            chip_ok = any(
+                f.params.get("chip_ok")
+                for f in node.active_faults("sensor_stuck")
+                if f.target == sid
+            )
+            if chip_ok:
+                raw[sid] = round(stuck[sid] + _jitter(sensor, now), 2)
+        elif r.value != 0.0:
             r.value = round(r.value + _jitter(sensor, now), 2)
         r.status = threshold_status(sensor, r.value)
 
@@ -449,4 +516,9 @@ def derive(node: NodeState, now: datetime) -> View:
         ecc=ecc,
         nvme_dropped=nvme_dropped,
         psu_lost=psu_lost,
+        psu_off=psu_off,
+        psu_failed=psu_failed,
+        psu_warn=psu_warn,
+        psu_updating=psu_updating,
+        raw=raw,
     )

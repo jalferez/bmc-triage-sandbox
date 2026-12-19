@@ -1,0 +1,46 @@
+id: pcie-fatal-riser
+title: Rebooting every twenty minutes, again
+difficulty: hard
+skills: [pcie, logs, judgment]
+par: 10m
+brief: |
+  TICKET 4688  node01  P1
+  Opened by: app team
+
+  node01 keeps rebooting by itself, about every 20 minutes. Last week it did
+  the same thing and the NIC in SLOT2 was replaced (ticket 4651, closed as
+  fixed). It ran fine for a few days and now it's back.
+
+  Find out what's really going on this time. Downtime is fine, it's useless
+  like this anyway.
+elapsed: 2h
+events:
+  - at: 0
+    fault: {type: pcie_fatal, target: SLOT2, params: {part: RISER1, crash_after_s: 1200}}
+evidence: [sel, dmesg]
+root_cause:
+  choices:
+    - the new NIC in SLOT2 is bad too
+    - a bug in the NIC driver panics the kernel
+    - the PCIe link between the root port and the card keeps failing; the root port (3a:00.0) reports it, not the card, and a new card didn't help. The riser in between is bad
+    - a DIMM is throwing uncorrectable errors
+  answer: 3
+hints:
+  - The host's dmesg starts over at every reboot. What does the SEL say happened right before each reset?
+  - "Bus Fatal Error on bus 3a dev 00. Which device is that? lspci -t on the host shows the tree."
+  - "The BERT record at the top of dmesg says who reported the error: port_type root port, aer_uncor_status 0x20 is Surprise Down (the link dropped)."
+  - The card was already swapped. What else sits between root port 3a:00.0 and the card? (lab hw parts)
+debrief: |
+  Every crash looks the same in the SEL: "Critical Interrupt: Bus Fatal Error
+  (bus 3a dev 00 fn 0)", then "OS Critical Stop" and "Watchdog 2: Hard reset".
+  Bus 3a dev 00 is the root port above SLOT2, not the NIC (that's 3b:00.x).
+  The BERT record in the next boot's dmesg agrees: port_type root port,
+  aer_uncor_status 0x00000020, which is Surprise Down: the link to the card
+  went away. A minute before each crash the port also logs corrected Data
+  Link Layer errors (BadDLLP, Timeout). That's a bad electrical path, not a
+  card that misbehaves (a bad card would show errors from 3b:00.0 itself,
+  like Completion Timeouts).
+
+  Last week's card swap meant pulling the riser and pushing it back in,
+  which is why it was fine for a few days. Replace RISER1. Another NIC costs
+  points and keeps crashing.

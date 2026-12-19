@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from triagelab.core import bootlog, uefi
+from triagelab.core import bootlog, firmware, uefi
 from triagelab.core.bootlog import journal
 from triagelab.core.derive import BMC_REBOOT_S, FW_STOP_S, derive
 from triagelab.core.models import (
@@ -169,6 +169,7 @@ def leak_power_off(tx: Tx, node: NodeState, now: datetime, wet: list[str]) -> No
 
 def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
     s = node.system
+    firmware.apply_staged(tx, node, now)  # BIOS/NIC/SSD images go live on a reset
     _plan_boot(node)
     s.power_state = PowerState.ON
     s.power_on_at = now
@@ -183,6 +184,7 @@ def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
 
 def _host_off(node: NodeState) -> None:
     s = node.system
+    s.post_notice = None  # it was for the boot that just ended
     s.power_state = PowerState.OFF
     s.power_on_at = None
     s.host_boot_at = None
@@ -255,11 +257,53 @@ def reset_system(tx: Tx, node: NodeState, now: datetime, reset_type: ResetType |
     return Result("Host restarted" if rt is ResetType.FORCE_RESTART else "Host power cycled")
 
 
+# facility power
+
+AC_FAR_FUTURE = timedelta(days=3650)  # BMC stays dark until AC comes back
+
+
+def ac_lost(tx: Tx, node: NodeState, now: datetime) -> None:
+    """Both feeds gone: host and BMC lose all power, standby included."""
+    s = node.system
+    node.sim.ac_was_on = s.power_state is PowerState.ON
+    if s.power_state is PowerState.ON:
+        _host_off(node)
+    node.manager.state = ManagerState.UNAVAILABLE
+    node.manager.booted_at = now + AC_FAR_FUTURE
+
+
+def ac_restored(tx: Tx, node: NodeState, now: datetime) -> None:
+    """Power back. The BMC boots, logs the loss, and the restore policy decides the host."""
+    m, s = node.manager, node.system
+    m.state = ManagerState.REBOOTING
+    m.booted_at = now + timedelta(seconds=BMC_REBOOT_S)
+    _sel(
+        tx,
+        m.booted_at,
+        "Power Unit: AC lost",
+        Severity.CRITICAL,
+        sensor="Host Power",
+        sensor_type="Power Unit",
+        direction="Asserted",
+        data={"event": "ac_lost"},
+    )
+    if node.active_faults("cmos_battery"):
+        # no battery to keep NVRAM and the clock alive while the board was dark
+        firmware.load_setup_defaults(node)
+        s.post_notice = "CMOS checksum error - Defaults loaded"
+        s.rtc_lost = True
+    policy = s.restore_policy
+    if policy == "always-on" or (policy == "previous" and node.sim.ac_was_on):
+        s.last_restart_cause = "power-up via power restore policy"
+        _power_on(tx, node, m.booted_at + timedelta(seconds=2))
+
+
 # BMC
 
 
-def reset_bmc(tx: Tx, node: NodeState, now: datetime) -> Result:
-    _require_bmc(node, now)
+def reset_bmc(tx: Tx, node: NodeState, now: datetime, force: bool = False) -> Result:
+    if not force:
+        _require_bmc(node, now)
     m = node.manager
     tx.append_log(journal(now, "systemd", 1, "Reached target Reboot."))
     m.state = ManagerState.REBOOTING
@@ -306,7 +350,11 @@ def hw_targets(node: NodeState) -> dict[str, bool]:
         for dev in bus.devices:
             if dev.fru and dev.fru != "SYSBOARD" and dev.fru not in out:
                 out[dev.fru] = False
+    out[CMOS_BATTERY] = False
     return out
+
+
+CMOS_BATTERY = "CMOS_BATTERY"
 
 
 def hw_describe(node: NodeState) -> dict[str, str]:
@@ -332,6 +380,7 @@ def hw_describe(node: NodeState) -> dict[str, str]:
                 elif dev.role.startswith("psu"):
                     role = "PMBus"
                 out.setdefault(dev.fru, []).append(f"{role} chip (i2c {bus.id}:{dev.addr:#04x})")
+    out[CMOS_BATTERY] = ["CR2032 coin cell: keeps BIOS settings and the clock (VBAT sensor)"]
     # a dual port card shows up as two functions, list it once
     return {k: ", ".join(dict.fromkeys(v)) for k, v in out.items()}
 
@@ -347,6 +396,11 @@ def hw(tx: Tx, node: NodeState, now: datetime, action: HwAction | str, target: s
             f"Refused: {target} is not hot-swappable. Power the host off first.", unsafe=True
         )
 
+    return do_hw(tx, node, now, act, target)
+
+
+def do_hw(tx: Tx, node: NodeState, now: datetime, act: HwAction, target: str) -> Result:
+    """The part swap itself, no safety checks (scenario history uses this too)."""
     key = f"{act.value}:{target}"
     tx.audit(now, "hw", key)  # what was actually touched, for grading
     for f in node.active_faults():
@@ -363,5 +417,7 @@ def hw(tx: Tx, node: NodeState, now: datetime, action: HwAction | str, target: s
             sensor_type="Power Supply",
             direction="Asserted",
         )
+    if target == CMOS_BATTERY and act is HwAction.REPLACE:
+        node.system.rtc_lost = False  # tech sets the clock while they're in there
     verb = "Reseated" if act is HwAction.RESEAT else "Replaced"
     return Result(f"{verb} {target}")

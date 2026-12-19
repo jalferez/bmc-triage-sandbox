@@ -1,3 +1,4 @@
+import shlex
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from triagelab.core import clock
 from triagelab.core.baseline import initialize
 from triagelab.core.store import Store
+from triagelab.tools.__main__ import run
 
 FIXED_NOW = datetime(2026, 1, 15, 12, 0, 0, tzinfo=UTC)
 
@@ -40,3 +42,16 @@ def store(tmp_path, monkeypatch):
 def node_store(store):
     initialize(store)
     return store
+
+
+@pytest.fixture
+def sh(store, capsys, monkeypatch):
+    monkeypatch.setenv("TRIAGELAB_FAST", "1")
+
+    def _run(ctx, line):
+        parts = shlex.split(line)
+        code = run(ctx, parts[0], parts[1:], store=store)
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    return _run

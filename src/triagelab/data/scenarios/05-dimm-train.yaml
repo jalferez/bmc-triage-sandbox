@@ -1,6 +1,8 @@
 id: dimm-train
 title: Stuck in POST after patching
 difficulty: medium
+skills: [memory, boot, logs]
+par: 8m
 brief: |
   TICKET 4547  node01  P2
   Opened by: patching automation

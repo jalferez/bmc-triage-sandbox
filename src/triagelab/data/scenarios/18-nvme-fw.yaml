@@ -1,0 +1,44 @@
+id: nvme-fw
+title: Read-only again, new drive and all
+difficulty: hard
+skills: [storage, firmware, redfish, judgment]
+par: 10m
+brief: |
+  TICKET 4715  node01  P2
+  Opened by: storage team
+
+  node01's root filesystem went read-only again this morning. Same thing
+  two weeks ago: we replaced the NVMe drive in SLOT1 then (ticket 4602). The
+  new drive came from the same spare pool. A reboot fixes it for a while,
+  every time. We're out of spare drives.
+
+  Find the real cause and fix it. A reboot is fine.
+elapsed: 1h
+events:
+  - at: 0
+    firmware: {component: NVME, version: 1.1.4, via: factory}
+checks: [faults, host_os]
+evidence: [dmesg, updates]
+prefer: [firmware:NVME]
+root_cause:
+  choices:
+    - the replacement drive is bad too
+    - SLOT1 is damaged
+    - the drive firmware (1.1.4) has a known bug that hangs the controller; the replacement came with the same firmware
+    - the filesystem is corrupt
+  answer: 3
+hints:
+  - What does dmesg say happened to the drive? Does it look like a dying drive (media errors) or a controller that stopped answering?
+  - "Two drives, same failure. What do they have in common? Check the drive's firmware version (Redfish FirmwareInventory/NVME or Systems/1/Storage/1/Drives/0)."
+  - "Read http://fwrepo.lab/nvme/RELEASE-NOTES.txt, then SimpleUpdate the drive. It goes live at the next host reset."
+debrief: |
+  dmesg shows the drive going away all at once: I/O timeouts, "controller is
+  down; will reset: CSTS=0xffffffff", "Disabling device after reset failure",
+  then ext4 remounts read-only. No media errors before it, SMART is clean
+  after a reboot. That's a controller hang, not worn-out flash.
+
+  Both drives run firmware 1.1.4 (FirmwareInventory/NVME, Drive Revision,
+  nvme list). The 1.2.0 release notes describe exactly this hang and say a
+  replacement drive doesn't help if it ships on 1.1.4 too. Flash 1.2.0 or
+  1.2.3 (it stages, then goes live on the next reset), reboot, done. Another
+  drive swap costs a part and comes back the same way.

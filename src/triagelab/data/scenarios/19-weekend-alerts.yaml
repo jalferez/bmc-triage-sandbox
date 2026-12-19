@@ -1,0 +1,62 @@
+id: weekend-alerts
+title: A weekend's worth of alerts
+difficulty: expert
+skills: [logs, power, memory, judgment]
+par: 10m
+brief: |
+  TICKET 4720  node01  P2
+  Opened by: weekend on-call (handoff)
+
+  "node01 threw a bunch of alerts over the weekend, didn't have time to
+  look. Some of it is probably the leak sensor thing from last month again
+  (ticket 4410, the harness got reseated). There was also planned power
+  work on feed B Saturday morning."
+
+  The app team says node01 feels fine. Fix what's actually broken, leave
+  what isn't. Keep the host up as much as you can.
+elapsed: 2d
+events:
+  - at: 2h
+    fault: {type: dimm_ecc_errors, target: DIMM_B2, params: {rate_per_min: 0.4}}
+  - at: 9h
+    sel: {message: "Inlet Temp: Upper Non-critical going high (reading 38 C)", sensor: Inlet Temp, type: Temperature, severity: warning}
+  - at: 9h20m
+    sel: {message: "Inlet Temp: Upper Non-critical going high", sensor: Inlet Temp, type: Temperature, direction: Deasserted}
+  - at: 10h
+    fault: {type: psu_ac_lost, target: PSU2}
+  - at: 10h5m
+    sel: {message: "Intrusion: General Chassis intrusion", sensor: Intrusion, type: Physical Security, severity: warning}
+  - at: 10h9m
+    sel: {message: "Intrusion: General Chassis intrusion", sensor: Intrusion, type: Physical Security, direction: Deasserted}
+  - at: 1d2h
+    sel: {message: "Leak Rear QD: Sensor failure (cable open)", sensor: Leak Rear QD, type: Cooling Device, severity: warning}
+  - at: 1d2h1m
+    sel: {message: "Leak Rear QD: Sensor failure (cable open)", sensor: Leak Rear QD, type: Cooling Device, direction: Deasserted}
+evidence: [sel, sensors]
+prefer: [reseat:PSU2, replace:DIMM_B2]
+root_cause:
+  question: What actually needed fixing?
+  choices:
+    - the leak sensor harness again, and PSU2
+    - PSU2 had no AC after the feed B work, and DIMM_B2 keeps throwing correctable ECC errors; the leak, intrusion and inlet events were one-offs that cleared
+    - only DIMM_B2, everything else cleared
+    - the inlet temperature sensor and PSU2
+  answer: 2
+hints:
+  - "For every alert in the SEL, ask: was it Asserted and then Deasserted? What's still asserted right now?"
+  - Check the sensors and leak detectors as they are now, not as they were Saturday.
+  - "Two things are still wrong. One is hot-swap. The other needs the host off, so do it last and only once."
+debrief: |
+  Most of the weekend is noise. The inlet warning during the power work
+  cleared 20 minutes later (hot aisle while things were moving). The chassis
+  intrusion opened and closed four minutes apart: someone had the lid off.
+  The Rear QD leak sensor blipped "cable open" for a minute and went back to
+  normal, and every leak detector reads dry now. No reason to touch the
+  harness.
+
+  Two things never cleared. PSU2 "Power Supply AC lost" since the feed B
+  work: Vin 0 V, Redundancy Lost. The cord didn't go back in. That's a
+  hot-swap reseat, no downtime. And DIMM_B2 has been logging Correctable ECC
+  since Friday night, until the BIOS hit its logging limit. That DIMM is on
+  its way out. Replacing it needs the host off, so plan one short outage,
+  after the PSU is back so you're not running on one supply.

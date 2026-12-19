@@ -1,6 +1,8 @@
 id: no-boot
 title: Host keeps landing in the UEFI shell
 difficulty: hard
+skills: [boot]
+par: 10m
 brief: |
   TICKET 4560  node01  P2
   Opened by: Linux team

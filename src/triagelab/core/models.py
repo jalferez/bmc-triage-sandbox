@@ -69,6 +69,7 @@ class LogName(StrEnum):
     DMESG = "dmesg"
     EVENT = "event"
     JOURNAL = "journal"  # BMC's own system journal
+    FWHISTORY = "fwhistory"  # firmware version changes, oldest first
 
 
 class Severity(StrEnum):
@@ -169,6 +170,9 @@ class System(_Model):
     os_delay_s: float = 0.0  # time spent in firmware before the OS loader started
     boot_entry: int | None = None  # Boot#### the current boot is using
     boot_attempts: list[int] = Field(default_factory=list)  # options tried this boot, in order
+    # one-off message POST prints on the next boot ("CMOS checksum error...")
+    post_notice: str | None = None
+    rtc_lost: bool = False  # the clock went back to its reset value (dead CMOS battery)
     firmware: Firmware = Field(default_factory=Firmware)
     cpus: list[Cpu]
     dimms: list[Dimm]
@@ -423,6 +427,36 @@ class Fault(_Model):
     resolved_at: datetime | None = None
 
 
+# firmware updates
+
+
+class FwTask(_Model):
+    # one SimpleUpdate, shown as a Redfish task
+    id: int
+    component: str  # FirmwareInventory id: BMC, BIOS, PSU1, PSU2, NIC, NVME
+    version: str
+    image: str  # the ImageURI it was given
+    created: datetime
+    state: str = "Running"  # Running | Completed | Exception
+    phase: str = "download"  # download | flash | reboot | staged | done
+    ended: datetime | None = None
+    messages: list[str] = Field(default_factory=list)
+
+
+class Updates(_Model):
+    # versions not kept elsewhere (BMC and BIOS live on manager / system)
+    installed: dict[str, str] = Field(
+        default_factory=lambda: {
+            "PSU1": "2.01",
+            "PSU2": "2.01",
+            "NIC": "22.31.6",
+            "NVME": "1.2.0",
+        }
+    )
+    staged: dict[str, str] = Field(default_factory=dict)  # applied at the next host reset
+    tasks: list[FwTask] = Field(default_factory=list)
+
+
 class SimState(_Model):
     # what the sim has already logged, so events only fire on changes
     sensor_status: dict[str, str] = Field(default_factory=dict)
@@ -445,6 +479,11 @@ class SimState(_Model):
     ue_done: list[str] = Field(default_factory=list)  # fault ids that escalated to a crash
     bert_pending: list[str] = Field(default_factory=list)  # DIMM slots to report next boot
     nvme_dropped_boot: datetime | None = None  # boot in which the drop was logged
+    psu_fail: dict[str, str] = Field(default_factory=dict)  # PSU id -> ok/warn/failed, logged
+    fatal_boot: dict[str, datetime] = Field(default_factory=dict)  # fault id -> boot it crashed
+    fatal_count: dict[str, int] = Field(default_factory=dict)  # fault id -> crashes so far
+    pcie_bert: list[str] = Field(default_factory=list)  # fault ids to report next boot
+    ac_was_on: bool = False  # host state when facility power went away
 
 
 # node
@@ -461,6 +500,7 @@ class NodeState(_Model):
     frus: list[Fru] = Field(default_factory=list)
     faults: list[Fault] = Field(default_factory=list)
     sim: SimState = Field(default_factory=SimState)
+    updates: Updates = Field(default_factory=Updates)
     sim_last_tick: datetime | None = None
 
     # each of these is saved as its own JSON doc
@@ -473,6 +513,7 @@ class NodeState(_Model):
         "frus",
         "faults",
         "sim",
+        "updates",
     )
 
     def sensor(self, sensor_id: str) -> Sensor:

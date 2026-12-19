@@ -24,7 +24,8 @@ from pydantic import ValidationError
 from triagelab.core.models import LogEntry, LogName, NodeState
 
 SCHEMA_VERSION = 1
-KEEP_META = "scores"
+# meta keys that survive lab reset and scenario starts: your history
+KEEP_META = ("scores", "attempts", "tests", "test_active")
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -188,8 +189,9 @@ class Tx:
     def wipe(self) -> None:
         for table in ("state", "log_entries", "audit"):
             self._c.execute(f"DELETE FROM {table}")
-        # scenario scores survive a reset
-        self._c.execute("DELETE FROM meta WHERE key NOT IN (?)", (KEEP_META,))
+        # scenario scores and progress survive a reset
+        marks = ", ".join("?" * len(KEEP_META))
+        self._c.execute(f"DELETE FROM meta WHERE key NOT IN ({marks})", KEEP_META)
         self._c.execute("DELETE FROM sqlite_sequence")
 
 

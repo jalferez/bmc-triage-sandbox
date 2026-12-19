@@ -1,6 +1,8 @@
 id: inlet-sensor
 title: CPUs capped, nothing is hot
 difficulty: medium
+skills: [sensors, i2c, logs]
+par: 8m
 brief: |
   TICKET 4533  node01  P3
   Opened by: app team

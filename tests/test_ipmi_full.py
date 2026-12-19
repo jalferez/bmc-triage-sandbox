@@ -164,10 +164,12 @@ def test_chassis_extras(sh, node_store, clk):
     assert "Power Restore Policy : always-on" in out
     sh("bmc", "ipmitool chassis bootdev pxe")
     _, out = sh("bmc", "ipmitool chassis bootparam get 5")
-    assert "Force PXE" in out
+    assert "Force PXE" in out and "BIOS EFI boot" in out
+    assert "Boot parameter data: a004000000" in out
     sh("bmc", "ipmitool power cycle")
     _, out = sh("bmc", "ipmitool chassis bootparam get 5")
     assert "No override" in out  # used up by the boot
+    assert "Boot parameter data: 2000000000" in out
     from triagelab.console.transcripts import host_boot_lines
 
     with session(node_store) as s:

@@ -1,0 +1,45 @@
+id: bios-update-defaults
+title: BIOS update, then a shell prompt
+difficulty: medium
+skills: [boot, firmware, judgment]
+par: 8m
+brief: |
+  TICKET 4702  node01  P2
+  Opened by: platform team
+
+  CHG-2231 last night: BIOS update to 2.4.0 on node01 (microcode security
+  fix). The change log says the update went fine and the node rebooted, but
+  it never came back on the network. The console shows a shell prompt.
+
+  Get it booting the OS again. Do NOT roll back the BIOS, security needs 2.4.0.
+elapsed: 8h
+events:
+  - at: 0
+    firmware: {component: BIOS, version: SBX-BIOS 2.4.0}
+  - at: 5m
+    power: restart
+checks: [host_os, boots]
+expect_firmware: {BIOS: SBX-BIOS 2.4.0}
+evidence: [firmware, updates]
+root_cause:
+  choices:
+    - the CMOS battery died
+    - BIOS 2.4.0 loads Setup defaults on its first boot; the defaults put network boot first, PXE fails and it falls through to the UEFI shell
+    - the update corrupted the boot loader on the disk
+    - the NVMe drive failed during the update
+  answer: 2
+hints:
+  - Watch a boot on the host console. What does POST say, and what does it try first?
+  - "What changed? Check the update history (Redfish Managers/1/LogServices/UpdateHistory) and the BIOS release notes on http://fwrepo.lab/bios/"
+  - The OS loader is still there. Only the boot order changed. Put Boot0000 first (Setup, bcfg boot mv in the shell, or Redfish Boot.BootOrder).
+debrief: |
+  The update itself worked: UpdateHistory and the SEL Version Change show
+  2.3.1 to 2.4.0 at the reset. But 2.4.0 changes the NVRAM format and loads
+  Setup defaults on its first boot (POST says so, and the release notes say
+  so in capitals). Defaults put PXE first: no DHCP offer, the USB stick has
+  no loader, and the boot manager ends in the UEFI shell. The disk, the
+  loader and the battery are all fine (VBAT is normal).
+
+  Fix the boot order and you're done. Rolling back would boot too, but the
+  ticket needs 2.4.0. Next time: write down the boot order before a BIOS
+  update that loads defaults.

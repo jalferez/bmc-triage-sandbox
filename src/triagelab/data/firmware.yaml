@@ -1,0 +1,150 @@
+# Firmware the lab knows about: every release of every updatable part, the
+# image file for it on the firmware repo (http://fwrepo.lab), and its release
+# notes. All of it is made up.
+#
+# apply:
+#   bmc         flash, then the BMC reboots into the new image (host stays up)
+#   host_reset  flash and stage it; it goes live at the next host power on / reset
+#   psu         the PSU drops its output while it flashes, then comes back
+#
+# issue: what's actually wrong with a release (the lab injects it as a fault
+# when that version gets installed, and it goes away when the version does).
+# Release notes only mention it in the release that fixes it, like real life.
+
+families:
+  bmc:
+    name: BMC firmware
+    targets: [BMC]
+    apply: bmc
+    flash_s: 90
+    releases:
+      - version: 1.3.8-sandbox
+        date: 2025-05-12
+        image: sbx-bmc-1.3.8.img
+        notes: |
+          - Redfish: SessionService fixes, sessions now die on BMC reboot.
+          - SEL: timestamps use the BMC clock offset consistently.
+      - version: 1.4.2-sandbox
+        date: 2025-09-02
+        image: sbx-bmc-1.4.2.img
+        notes: |
+          - Leak detection: configurable delay before the power-off response.
+          - Sensors: PSU input power now read from PMBus READ_PIN.
+          - Fixed: sbx-sensord could log the same I2C error twice.
+      - version: 1.5.0-sandbox
+        date: 2026-01-08
+        image: sbx-bmc-1.5.0.img
+        notes: |
+          - New: support for coolant loop monitor hardware rev B.
+          - Redfish: ThermalSubsystem/LeakDetection now lists every detector.
+          - Faster sensor polling (5 s -> 2 s) on the cooling bus.
+        issue:
+          fault: sensor_stuck
+          target: coolant_flow
+          params: {value: 0.0, chip_ok: true}
+      - version: 1.5.1-sandbox
+        date: 2026-01-29
+        image: sbx-bmc-1.5.1.img
+        notes: |
+          - Fixed: on coolant loop monitors with hardware rev A, Coolant Flow reads
+            0 L/min (register read with the rev B scaling). The BMC sees critical
+            flow, enters thermal failsafe and caps CPU power to 70%. The coolant
+            loop itself is fine. Introduced in 1.5.0. Rev A owners on 1.5.0:
+            update to 1.5.1, or go back to 1.4.2.
+          - Everything in 1.5.0.
+
+  bios:
+    name: System BIOS
+    targets: [BIOS]
+    apply: host_reset
+    flash_s: 60
+    releases:
+      - version: SBX-BIOS 2.2.0
+        date: 2025-04-20
+        image: sbx-bios-2.2.0.bin
+        notes: |
+          - Memory: training retries on DIMMs that fail the first pass.
+      - version: SBX-BIOS 2.3.1
+        date: 2025-08-14
+        image: sbx-bios-2.3.1.bin
+        notes: |
+          - CPU microcode update.
+          - PCIe: Gen4 equalization tweaks for x16 slots.
+      - version: SBX-BIOS 2.4.0
+        date: 2026-01-05
+        image: sbx-bios-2.4.0.bin
+        loads_defaults: true
+        notes: |
+          - CPU microcode update (security fixes).
+          - New Setup layout, new NVRAM format.
+          - IMPORTANT: the first boot after this update loads Setup defaults.
+            Defaults put network boot first. Write down your boot order and
+            any changed Setup options before you update, and set them again
+            after the first boot.
+
+  psu:
+    name: PSU firmware
+    targets: [PSU1, PSU2]
+    apply: psu
+    flash_s: 60
+    releases:
+      - version: "2.01"
+        date: 2024-10-02
+        image: sbx-ps1200-2.01.hex
+        notes: |
+          - Shipping firmware.
+      - version: "2.10"
+        date: 2025-11-17
+        image: sbx-ps1200-2.10.hex
+        notes: |
+          - Better current sharing at light load.
+          - The PSU turns its output off while it flashes. Update one PSU at a
+            time and check redundancy is back before doing the other one.
+
+  nic:
+    name: NX-100 NIC firmware
+    targets: [NIC]
+    apply: host_reset
+    flash_s: 45
+    releases:
+      - version: 22.31.6
+        date: 2025-03-03
+        image: nx100-22.31.6.bin
+        notes: |
+          - Shipping firmware.
+      - version: 22.36.1
+        date: 2025-12-01
+        image: nx100-22.36.1.bin
+        notes: |
+          - PXE: shorter DHCP timeout.
+          - Fixed: rare link flap at 100G with some passive cables.
+
+  nvme:
+    name: NV-4 NVMe SSD firmware
+    targets: [NVME]
+    apply: host_reset
+    flash_s: 30
+    releases:
+      - version: 1.1.4
+        date: 2025-01-15
+        image: nv4-1.1.4.fw
+        notes: |
+          - Shipping firmware for the first production lots.
+        issue:
+          fault: nvme_drop
+          target: SLOT1
+          params: {drop_after_s: 1500}
+      - version: 1.2.0
+        date: 2025-06-30
+        image: nv4-1.2.0.fw
+        notes: |
+          - Fixed: the controller can hang after a long burst of writes and stop
+            answering (CSTS reads 0xffffffff). The drive drops off the bus and
+            only comes back after a power cycle. Drives on 1.1.4 or older can
+            hit this on every boot. Replacing the drive doesn't help if the
+            new one ships with 1.1.4 too.
+      - version: 1.2.3
+        date: 2025-12-10
+        image: nv4-1.2.3.fw
+        notes: |
+          - SMART: more accurate temperature reporting.

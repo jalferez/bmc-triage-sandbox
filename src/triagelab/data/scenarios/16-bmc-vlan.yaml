@@ -1,0 +1,51 @@
+id: bmc-vlan
+title: BMC fell off the network
+difficulty: medium
+skills: [network, redfish]
+par: 6m
+brief: |
+  TICKET 4710  node01  P3
+  Opened by: monitoring
+
+  node01's BMC stopped answering on the management network this afternoon:
+  Redfish and IPMI over LAN both time out. The host itself is fine. Someone
+  from the network team was "cleaning up BMC settings" on a few nodes at
+  the time.
+
+  Inventory says: BMC 192.0.2.10/24, gateway 192.0.2.1, untagged port.
+  Don't reboot anything. When you're done the host should reach the BMC at
+  https://192.0.2.10 again.
+elapsed: 2h
+events:
+  - at: 40m
+    journal: {unit: sbx-netd, pid: 287, message: "eth0: VLAN 3012 configured (via IPMI LAN set)"}
+  - at: 40m
+    bmc_lan: {vlan_id: 3012}
+  - at: 41m
+    journal: {unit: sbx-netd, pid: 287, message: "eth0: address changed 192.0.2.10/24 -> 192.0.2.110/24 (via IPMI LAN set)"}
+  - at: 41m
+    bmc_lan: {ip_address: 192.0.2.110}
+checks: [bmc_lan, host_os]
+evidence: [lan]
+no_downtime: true
+root_cause:
+  choices:
+    - the BMC's network port died
+    - someone set a VLAN tag on the BMC's LAN and changed its IP, so it no longer matches the untagged 192.0.2.0/24 port
+    - the management switch is down
+    - the BMC firmware crashed
+  answer: 2
+hints:
+  - The network can't reach the BMC, but the serial console still works. lab console bmc.
+  - "ipmitool lan print 1: compare every line with what inventory says."
+  - "ipmitool lan set 1 vlan id off, and ipmitool lan set 1 ipaddr 192.0.2.10. Then curl it from the host."
+debrief: |
+  The BMC is fine, it just isn't where the network expects it. The journal
+  shows both changes at 40 and 41 minutes in, and lan print confirms them:
+  802.1q VLAN ID 3012 (the switch port is untagged, so every tagged frame
+  gets dropped) and IP 192.0.2.110 instead of .10. Either one alone would
+  break Redfish and IPMI over LAN for monitoring.
+
+  The serial console doesn't go over the network, so that's how you get in.
+  Turn the VLAN off, put the IP back, and check from the host: curl -k to
+  https://192.0.2.10/redfish/v1 answers again. Nothing needed a reboot.

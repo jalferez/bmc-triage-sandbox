@@ -21,6 +21,7 @@ _VIRTUAL_SENSORS = {
     "OS Boot": 0xA3,
     "SEL": 0xA4,
     "POST Status": 0xA5,
+    "PCIe Bus": 0xA9,
 }
 
 
@@ -30,11 +31,13 @@ def sel_sensor_number(node: NodeState, e: LogEntry) -> int:
             return s.number
     if e.sensor in _VIRTUAL_SENSORS:
         return _VIRTUAL_SENSORS[e.sensor]
+    if e.sensor and e.sensor.endswith(" FW"):
+        return 0xA8  # Version Change
     if e.sensor and e.sensor.startswith("DIMM_"):
         slots = [d.slot for d in node.system.dimms]
         return 0xB0 + (slots.index(e.sensor) if e.sensor in slots else 0)
-    if e.sensor and e.sensor.startswith("PSU"):
-        return 0xC0 + int(e.sensor[3:] or 0)
+    if e.sensor and e.sensor.startswith("PSU") and e.sensor[3:4].isdigit():
+        return 0xC0 + int(e.sensor[3])
     if e.data.get("sensor_number") is not None:
         return int(e.data["sensor_number"])
     return 0xFF
@@ -295,15 +298,19 @@ def chassis_cmd(c: Cmd) -> list[str]:
         need(c.arg(1) == "get" and c.arg(2) == "5", "usage: chassis bootparam get 5")
         dev = sysm.boot_override
         valid = dev != "none"
-        applies = "all future boots" if sysm.boot_override_persistent else "only next boot"
+        persistent = valid and sysm.boot_override_persistent
+        applies = "all future boots" if persistent else "only next boot"
+        # byte 1: valid, persistent, EFI. This board is UEFI only, so the EFI bit is always set.
+        flags = (0x80 if valid else 0) | (0x40 if persistent else 0) | 0x20
+        selector = _BOOT_SELECTOR.get(dev, 0) << 2
         return [
             "Boot parameter version: 1",
             "Boot parameter 5 is valid/unlocked",
-            "Boot parameter data: " + ("c0" if valid else "00") + "04000000",
+            f"Boot parameter data: {flags:02x}{selector:02x}000000",
             " Boot Flags :",
             f"   - Boot Flag {'Valid' if valid else 'Invalid'}",
             f"   - Options apply to {applies}",
-            "   - BIOS PC Compatible (legacy) boot",
+            "   - BIOS EFI boot",
             "   - Boot Device Selector : "
             + {
                 "none": "No override",
@@ -317,6 +324,9 @@ def chassis_cmd(c: Cmd) -> list[str]:
             }[dev],
         ]
     raise Usage(CHASSIS_USAGE)
+
+
+_BOOT_SELECTOR = {"pxe": 1, "disk": 2, "safe": 3, "diag": 4, "cdrom": 5, "bios": 6, "floppy": 15}
 
 
 # mc

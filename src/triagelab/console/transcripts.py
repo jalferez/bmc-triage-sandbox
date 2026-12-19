@@ -202,6 +202,7 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], str]:
         (0.2, f"{s.bios_version}"),
         (0.3, f"{s.model}   Serial: {s.serial}"),
         (0.4, ""),
+        *([(0.5, f"!! {s.post_notice}"), (0.5, "")] if s.post_notice else []),
         (0.6, POST_KEYS_LINE),
         (0.6, "(no F-keys? s = Setup, b = Boot Manager, n = Network Boot)"),
         (0.7, ""),

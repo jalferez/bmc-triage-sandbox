@@ -1,0 +1,43 @@
+id: psu-fan
+title: Redundancy lost, cord looks fine
+difficulty: medium
+skills: [power, sensors, logs, judgment]
+par: 8m
+brief: |
+  TICKET 4693  node01  P3
+  Opened by: monitoring
+
+  Alert: node01 "PSU Redundancy" changed to Redundancy Lost about an hour
+  ago. Yesterday the same alert on node07 was a power cord knocked loose,
+  so probably the same thing.
+
+  node01 runs a job that must not be interrupted.
+elapsed: 1h30m
+events:
+  - at: 0
+    fault: {type: psu_fan_fail, target: PSU2}
+evidence: [sel, sensors]
+prefer: [replace:PSU2]
+no_downtime: true
+root_cause:
+  choices:
+    - PSU2 lost its AC input, the cord is loose
+    - PSU2's fan failed, it overheated and shut itself down
+    - PSU1 is overloaded and dropped PSU2
+    - the BMC is misreading PSU2
+  answer: 2
+hints:
+  - Read the SEL from the start. What did PSU2 say first, before redundancy was lost?
+  - "Compare PSU1 and PSU2 in ipmitool sdr elist: Vin, Pin, Temp. Is PSU2 getting AC?"
+  - The BMC journal decodes PSU2's PMBus status. STATUS_FANS and STATUS_TEMPERATURE mean what they say.
+debrief: |
+  This one is not node07's problem. PSU2 Vin still reads about 231 V, so AC
+  is there. The SEL tells the story in order: "PSU2 Status: Predictive
+  failure" right away (the fan stopped), PSU2 Temp climbing through its
+  warning and critical thresholds, then "Failure detected" and "Redundancy
+  Lost" when it shut itself down. The journal decodes PMBus: STATUS_FANS_1_2
+  0x80 is fan 1 fault, STATUS_TEMPERATURE 0x80 is over-temperature fault,
+  STATUS_WORD 0x0c44 has no input bits set.
+
+  A reseat doesn't fix a dead fan. Replace PSU2: it's hot-swap and PSU1
+  carries the load meanwhile, so the host never goes down.

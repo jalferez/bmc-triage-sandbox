@@ -6,7 +6,7 @@ downgraded link) show up on the next boot.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from triagelab.core.models import LogEntry, LogName, NodeState, PcieDevice, Severity
 
@@ -31,6 +31,9 @@ def _gbps(speed_gts: float, width: int) -> float:
 def _link_str(d: PcieDevice) -> str:
     assert d.link is not None
     return f"{d.link.sta_speed_gts:g} GT/s PCIe x{d.link.sta_width} link"
+
+
+RTC_RESET = datetime(2025, 1, 1, tzinfo=UTC)
 
 
 def bmc_start_entries(node: NodeState, at: datetime) -> list[LogEntry]:
@@ -119,6 +122,13 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
     for c in s.cpus:
         add(f"{c.id.lower()}: {c.model}", dt=0.0004)
     add("ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])", dt=0.31)
+    # the clock comes from the board RTC, which a dead CMOS battery resets
+    clock = RTC_RESET if s.rtc_lost else boot_at
+    add(
+        f"rtc_cmos 00:01: setting system clock to {clock:%Y-%m-%dT%H:%M:%S} UTC "
+        f"({int(clock.timestamp())})",
+        dt=0.05,
+    )
 
     for d in node.pcie.devices:
         kind = {"host_bridge": "Host bridge", "root_port": "PCI bridge"}.get(d.kind, "device")
@@ -146,7 +156,7 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
     add("EDAC MC0: Giving out device to module sbx_edac controller SBX_MC: DEV mc0 (POLLED)")
 
     drivers = {
-        "sbxnic": "sbxnic {bdf}: Sandbox NX-100 network driver 3.2.0, link up",
+        "sbxnic": "sbxnic {bdf}: Sandbox NX-100 network driver 3.2.0, firmware {nic}, link up",
         "nvme": "nvme nvme0: pci function {bdf}, 1 namespace(s), 3.84 TB",
         "sbxraid": "sbxraid {bdf}: controller ready, 8 ports, firmware 7.1.4",
         "sbxvga": "sbxvga {bdf}: framebuffer 1024x768 enabled",
@@ -154,10 +164,13 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
     }
     for d in node.pcie.devices:
         if d.driver in drivers:
-            add(drivers[d.driver].format(bdf=d.bdf), dt=0.15)
+            nic = node.updates.installed.get("NIC", "")
+            add(drivers[d.driver].format(bdf=d.bdf, nic=nic), dt=0.15)
 
     add("usb 1-2: new SuperSpeed USB device, product: SBX-TOOLS", dt=0.4)
     add("sd 0:0:0:0: [sda] 62521344 512-byte logical blocks: (32.0 GB/29.8 GiB)", dt=0.2)
     add("systemd[1]: Detected architecture x86-64.", dt=1.2)
+    if s.rtc_lost:
+        add("systemd[1]: System time before build time, advancing clock.", "warn", dt=0.001)
     add("systemd[1]: Reached target Multi-User System.", dt=4.2)
     return out

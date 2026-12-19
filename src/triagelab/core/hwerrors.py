@@ -13,7 +13,6 @@ import random
 # the one NVMe drive, as nvme-cli and Redfish both report it
 NVME_SN = "SBX4N0A13579"
 NVME_MODEL = "Sandbox NV-4 3.84TB"
-NVME_FW = "1.2.0"
 NVME_BYTES = 3_840_755_982_336
 
 # memory
@@ -162,4 +161,86 @@ def nvme_drop_lines(
         ),
         (-1.0, "err", f"EXT4-fs (device {disk}p2): I/O error while writing superblock"),
         (0.0, "crit", f"EXT4-fs (device {disk}p2): Remounting filesystem read-only"),
+    ]
+
+
+# fatal PCIe errors
+
+
+def pcie_fatal_lines(
+    port: str, dev: str, driver: str, ids: tuple[int, int], port_ids: tuple[int, int], link: bool
+) -> list[tuple[str, str]]:
+    """The kernel's last words on a fatal PCIe error. link=True: the link itself
+    failed (reported by the root port), otherwise the card did something fatal."""
+    if link:
+        who, src, drv = port, port, "pcieport"
+        typ, status, bit = "Data Link Layer, (Receiver ID)", 0x00000020, "[ 5] SDES"
+        vid, did = port_ids
+    else:
+        who, src, drv = dev, dev, driver
+        typ, status, bit = "Transaction Layer, (Requester ID)", 0x00004000, "[14] CmpltTO"
+        vid, did = ids
+    out = [
+        ("crit", f"pcieport {port}: AER: Uncorrected (Fatal) error received: {src}"),
+        ("crit", f"{drv} {who}: AER: PCIe Bus Error: severity=Uncorrected (Fatal), type={typ}"),
+        (
+            "crit",
+            f"{drv} {who}: AER:   device [{vid:04x}:{did:04x}] error status/mask="
+            f"{status:08x}/00400000",
+        ),
+        ("crit", f"{drv} {who}: AER:    {bit:<26}(First)"),
+    ]
+    if link:
+        out.append(("err", f"pcieport {port}: pciehp: Slot(2): Link Down"))
+    out += [
+        ("emerg", "{1}[Hardware Error]: Hardware error from APEI Generic Hardware Error Source: 0"),
+        ("emerg", "{1}[Hardware Error]: event severity: fatal"),
+        ("emerg", "Kernel panic - not syncing: Fatal hardware error!"),
+    ]
+    return out
+
+
+def pcie_warning_lines(port: str, dev: str, driver: str, link: bool) -> list[tuple[str, str]]:
+    """Correctable errors that show up in the minute before it goes fatal."""
+    if link:
+        return [
+            ("warn", f"pcieport {port}: AER: Corrected error message received from {port}"),
+            (
+                "warn",
+                f"pcieport {port}: PCIe Bus Error: severity=Corrected, "
+                "type=Data Link Layer, (Transmitter ID)",
+            ),
+            ("warn", f"pcieport {port}:    [ 7] BadDLLP"),
+            ("warn", f"pcieport {port}:    [12] Timeout"),
+        ]
+    return [
+        ("warn", f"pcieport {port}: AER: Corrected error message received from {dev}"),
+        (
+            "warn",
+            f"{driver} {dev}: PCIe Bus Error: severity=Corrected, "
+            "type=Physical Layer, (Receiver ID)",
+        ),
+        ("warn", f"{driver} {dev}:    [ 0] RxErr"),
+    ]
+
+
+def pcie_bert_lines(bdf: str, ids: tuple[int, int], cls: int, slot: str, link: bool):
+    port_type = "4, root port" if link else "0, PCIe end point"
+    status = 0x00000020 if link else 0x00004000
+    return [
+        ("err", "BERT: Error records from previous boot:"),
+        ("err", "[Hardware Error]: event severity: fatal"),
+        ("err", "[Hardware Error]:  Error 0, type: fatal"),
+        ("err", "[Hardware Error]:   section_type: PCIe error"),
+        ("err", f"[Hardware Error]:   port_type: {port_type}"),
+        ("err", "[Hardware Error]:   version: 3.0"),
+        ("err", "[Hardware Error]:   command: 0x0547, status: 0x4010"),
+        ("err", f"[Hardware Error]:   device_id: {bdf}"),
+        ("err", f"[Hardware Error]:   slot: {slot.removeprefix('SLOT')}"),
+        ("err", f"[Hardware Error]:   vendor_id: 0x{ids[0]:04x}, device_id: 0x{ids[1]:04x}"),
+        ("err", f"[Hardware Error]:   class_code: {cls:06x}"),
+        (
+            "err",
+            f"[Hardware Error]:   aer_uncor_status: 0x{status:08x}, aer_uncor_mask: 0x00400000",
+        ),
     ]

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from triagelab.core import bootlog, clock
+from triagelab.core import bootlog, clock, firmware
 from triagelab.core.derive import OS_BOOT_OFFSET_S, derive
 from triagelab.core.models import NodeState
 from triagelab.core.store import SCHEMA_VERSION, Store
@@ -53,6 +53,7 @@ def initialize(
             bootlog.bmc_start_entries(node, bmc_at)
             + bootlog.host_power_on_entries(boot_at)
             + bootlog.os_boot_dmesg(node, node.system.host_boot_at)
+            + firmware.seed_history(now)
         )
         for e in sorted(entries, key=lambda e: e.ts):
             tx.append_log(e)

@@ -16,7 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from triagelab import __version__
-from triagelab.core import actions, baseline, clock, faults, scenarios
+from triagelab.core import actions, baseline, clock, faults, progress, scenarios
 from triagelab.core.actions import ActionError, ResetType
 from triagelab.core.models import LogName, NodeState
 from triagelab.core.runtime import Session, session
@@ -97,6 +97,7 @@ def init(
             "[bold]lab init --force[/bold] to recreate it."
         )
         raise typer.Exit(code=1)
+    _drop_test(store)
     node = baseline.initialize(store)
     console.print(f"[green]Initialized[/green] node [bold]{node.node_id}[/bold] at {store.path}")
 
@@ -109,8 +110,19 @@ def reset(
     store = _store()
     if not yes:
         typer.confirm("Reset node to healthy baseline? Logs and progress will be lost", abort=True)
+    _drop_test(store)
     node = baseline.initialize(store)
     console.print(f"[green]Reset[/green] node [bold]{node.node_id}[/bold] to healthy baseline.")
+
+
+def _drop_test(store: Store) -> None:
+    """A reset in the middle of a skills test ends the test."""
+    try:
+        with store.transaction() as tx:
+            if progress.abandon_test(tx, clock.now()):
+                err.print("[yellow]Skills test abandoned.[/yellow]")
+    except StoreNotInitialized:
+        pass
 
 
 @app.command()
@@ -129,6 +141,7 @@ def status() -> None:
     t.add_row("Host power", s.power_state.value)
     t.add_row("Boot progress", f"{v.boot_progress.value}  (POST code {v.post_code:#04x})")
     t.add_row("BMC", f"{m.state.value}  fw {m.firmware_version}  @ {m.ip_address}")
+    t.add_row("BIOS", s.bios_version)
     if s.identify_forced or (s.identify_until and s.identify_until > ses.now):
         t.add_row("Identify LED", "blinking")
     t.add_row("Scenario", scenario)
@@ -243,8 +256,12 @@ def _spoiler_check() -> None:
     try:
         with _store().transaction() as tx:
             sid = tx.get_meta(scenarios.ACTIVE)
+            testing = progress.active_test(tx) is not None
     except StoreNotInitialized:
         return
+    if testing:
+        err.print("[red]Not during a skills test.[/red] (lab test abandon ends it)")
+        raise typer.Exit(code=1)
     if sid:
         console.print(
             f"[yellow]Scenario {sid} is running.[/yellow] This shows you the answer "
@@ -396,13 +413,25 @@ def scenario_list() -> None:
     try:
         with _store().transaction() as tx:
             done = scenarios.scores(tx)
+            stats = progress.per_ticket(progress.attempts(tx))
     except StoreNotInitialized:
-        done = {}
-    t = Table("Name", "Difficulty", "Title", "Best")
+        done, stats = {}, {}
+    t = Table("Name", "Difficulty", "Title", "Par", "Tries", "Best")
     for sc in scenarios.builtin():
         best = done.get(sc.id, {}).get("best")
-        t.add_row(sc.id, sc.difficulty, sc.title, "" if best is None else str(best))
+        tries = stats[sc.id].tries if sc.id in stats else 0
+        t.add_row(
+            sc.id,
+            sc.difficulty,
+            sc.title,
+            f"{sc.par_minutes:g}m",
+            str(tries) if tries else "",
+            "" if best is None else str(best),
+        )
     console.print(t)
+    console.print(
+        "[dim]Your history: lab progress. Timed run of harder tickets: lab test start[/dim]"
+    )
 
 
 @scenario_app.command("start")
@@ -411,6 +440,7 @@ def scenario_start(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
 ) -> None:
     """Rebuild the node, break it the way the scenario says, and show the ticket."""
+    _not_in_test("start another scenario")
     try:
         sc = scenarios.find(name)
     except scenarios.ScenarioError as e:
@@ -438,6 +468,21 @@ def scenario_start(
     )
 
 
+def _test_state() -> dict | None:
+    try:
+        with _store().transaction() as tx:
+            return progress.active_test(tx)
+    except StoreNotInitialized:
+        return None
+
+
+def _not_in_test(what: str) -> None:
+    if _test_state() is not None:
+        err.print(f"[red]Can't {what} during a skills test.[/red] lab test status shows where "
+                  "you are, lab test abandon ends it.")  # fmt: skip
+        raise typer.Exit(code=1)
+
+
 def _hint_price(sc: scenarios.Scenario) -> str:
     return f"{sc.hint_cost} points each" if sc.hint_cost else "free on this one"
 
@@ -449,6 +494,7 @@ CHEAT_SHEET = """\
   lab scenario submit          done: answer the root cause question, get graded
   lab scenario abandon         give up and see the answer
   lab status                   power, boot progress, POST code at a glance
+  lab test status              in a skills test: which ticket, time against par
 
 [bold]2. Your normal terminal: your hands at the rack[/bold]
   lab power status             is the host on or off
@@ -470,6 +516,9 @@ CHEAT_SHEET = """\
   journalctl                   BMC daemon logs (journalctl -p warning for problems)
   i2cdetect -y BUS             which chips answer on a bus (-- = nothing there)
   i2cget / i2cdump             read a chip's registers
+  ipmitool mc info             BMC firmware version
+  ipmitool lan print 1         BMC IP, gateway, VLAN
+  curl http://fwrepo.lab/      firmware repo: images and RELEASE-NOTES.txt
 
 [bold]4. lab console host[/bold]  (login host / host, type exit to leave)
   lspci                        PCIe devices
@@ -488,6 +537,10 @@ CHEAT_SHEET = """\
   .../redfish/v1/Managers/1/LogServices/SEL/Entries   event log (same as sel elist)
   .../redfish/v1/Chassis/1/Sensors                    sensors, Sensors/NAME for thresholds
   .../redfish/v1/Systems/1/PCIeDevices/SLOT2          LanesInUse vs MaxLanes
+  .../redfish/v1/UpdateService/FirmwareInventory      every firmware version
+  .../redfish/v1/Managers/1/LogServices/UpdateHistory/Entries   who flashed what
+  POST .../UpdateService/Actions/UpdateService.SimpleUpdate
+       -d '{"ImageURI": "http://fwrepo.lab/FAMILY/IMAGE"}'   flash, then watch TaskService
   POST with -X POST -H 'Content-Type: application/json' -d '{...}'
   Counts the same as the ipmitool / lspci reads. More in docs/REDFISH.md
 
@@ -517,6 +570,7 @@ def scenario_status() -> None:
 @scenario_app.command("hint")
 def scenario_hint() -> None:
     """Get the next hint (costs points, except in the tutorial)."""
+    _not_in_test("use hints")
     with _session(audit=False) as ses:
         sc = _active(ses.tx)
         h = scenarios.next_hint(ses.tx, sc)
@@ -566,11 +620,27 @@ def scenario_submit(
     elif cause is not None and sc.root_cause and not 1 <= cause <= len(sc.root_cause.choices):
         err.print(f"[red]--cause must be 1 to {len(sc.root_cause.choices)}[/red]")
         raise typer.Exit(code=2)
+    test = _test_state()
     with _session(audit=False) as ses:
-        g = scenarios.grade(ses.tx, sc, ses.node, ses.view, ses.now, cause)
+        g = scenarios.grade(ses.tx, sc, ses.node, ses.view, ses.now, cause, timed=bool(test))
         scenarios.save_score(ses.tx, g, ses.now)
+        attempt = progress.record(ses.tx, g, ses.now, "test" if test else "practice")
         scenarios.end(ses.tx)
+        now = ses.now
     _report(g)
+    if test:
+        _next_in_test(test, attempt, now)
+
+
+def _next_in_test(test: dict, attempt: dict, now: datetime) -> None:
+    nxt = progress.finish_ticket(_store(), test, attempt, now)
+    if nxt is None:
+        _test_report(test)
+        return
+    n, total = test["index"] + 1, len(test["queue"])
+    console.print(f"\n[bold]--- Skills test: ticket {n} of {total} ---[/bold]  "
+                  f"(par {nxt.par_minutes:g} min, the clock is running)\n")  # fmt: skip
+    _brief(nxt)
 
 
 def _report(g: scenarios.Grade) -> None:
@@ -595,6 +665,24 @@ def scenario_abandon(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
 ) -> None:
     """Give up and see the answer. The node stays broken so you can poke at it."""
+    test = _test_state()
+    if test is not None:
+        if not yes:
+            typer.confirm("Skip this ticket? It scores 0 and the test moves on", abort=True)
+        with _session(audit=False) as ses:
+            sc = _active(ses.tx)
+            g = scenarios.Grade(sc, fixed=False, problems=["skipped"])
+            g.lines.append(scenarios.Line(-100, "skipped", "not_fixed"))
+            g.minutes = (ses.now - datetime.fromisoformat(test["started"])).total_seconds() / 60
+            started = ses.tx.get_meta(scenarios.STARTED)
+            if started:
+                g.minutes = (ses.now - datetime.fromisoformat(started)).total_seconds() / 60
+            attempt = progress.record(ses.tx, g, ses.now, "test")
+            scenarios.end(ses.tx)
+            now = ses.now
+        console.print(f"Skipped {sc.title}.")
+        _next_in_test(test, attempt, now)
+        return
     if not yes:
         typer.confirm("Give up and show the answer?", abort=True)
     with _session(audit=False) as ses:
@@ -612,6 +700,185 @@ def scenario_abandon(
         console.print(f"Root cause: {sc.root_cause.choices[sc.root_cause.answer - 1]}")
     if sc.debrief:
         console.print(f"\n{sc.debrief.rstrip()}")
+
+
+# progress
+
+
+@app.command("progress")
+def progress_cmd(
+    clear: Annotated[
+        bool, typer.Option("--clear", help="Forget every attempt, score and test.")
+    ] = False,
+) -> None:
+    """Your history: tickets, skills, habits that cost you points, skills tests."""
+    store = _store()
+    if clear:
+        typer.confirm("Forget all your scores, attempts and skills tests?", abort=True)
+        with store.transaction() as tx:
+            progress.clear(tx)
+        console.print("History cleared.")
+        return
+    try:
+        with store.transaction() as tx:
+            rows = progress.attempts(tx)
+            done_tests = progress.tests(tx)
+    except StoreNotInitialized:
+        rows, done_tests = [], []
+    catalog = scenarios.builtin()
+    if not rows:
+        console.print("Nothing yet. Start with [bold]lab scenario list[/bold].")
+        return
+
+    stats = progress.per_ticket(rows)
+    fixed = sum(st.fixed for st in stats.values())
+    console.print(
+        f"[bold]{len(rows)} attempts[/bold] on {len(stats)} of {len(catalog)} tickets, "
+        f"{fixed} fixed\n"
+    )
+    t = Table("Ticket", "Tier", "Tries", "Best", "Last", "Avg time", "Par", title="Tickets")
+    for sc in catalog:
+        st = stats.get(sc.id)
+        if st is None:
+            continue
+        slow = st.avg_minutes > sc.par_minutes
+        avg = f"{st.avg_minutes:.0f}m" + (" [yellow](slow)[/yellow]" if slow else "")
+        t.add_row(sc.id, sc.difficulty, str(st.tries), _score(st.best), _score(st.last), avg,
+                  f"{sc.par_minutes:g}m")  # fmt: skip
+    console.print(t)
+
+    t = Table("Skill", "Covered", "Avg best", "What it is", title="Skills")
+    for skill, ss in progress.per_skill(rows, catalog).items():
+        avg = "-" if ss.best_avg is None else _score(round(ss.best_avg))
+        t.add_row(skill, f"{ss.tried}/{ss.tickets}", avg, scenarios.SKILLS[skill])
+    console.print(t)
+
+    hb = progress.habits(rows)
+    if hb:
+        last = min(len(rows), 20)
+        t = Table("Habit", "Tickets", "Points lost", title=f"What cost you points (last {last})")
+        for name, n, pts in hb[:6]:
+            t.add_row(name, str(n), str(pts))
+        console.print(t)
+
+    if done_tests:
+        t = Table("When", "Tier", "Tickets", "Scores", "Average", "Result", title="Skills tests")
+        for x in done_tests[-8:]:
+            res = "[green]pass[/green]" if x["passed"] else "[red]fail[/red]"
+            if x["how"] == "abandoned":
+                res += " (abandoned)"
+            t.add_row(x["started"][:16].replace("T", " "), x["tier"], str(len(x["tickets"])),
+                      " ".join(str(v) for v in x["scores"]), f"{x['average']:g}", res)  # fmt: skip
+        console.print(t)
+
+
+def _score(v: int) -> str:
+    color = "green" if v >= 90 else "yellow" if v >= 70 else "red"
+    return f"[{color}]{v}[/{color}]"
+
+
+# skills test
+
+test_app = typer.Typer(
+    help="Skills test: harder tickets back to back, timed, no hints.", no_args_is_help=True
+)
+app.add_typer(test_app, name="test")
+
+
+@test_app.command("start")
+def test_start(
+    tier: Annotated[
+        str, typer.Option(help="hard (hard+expert), medium (medium+hard) or all")
+    ] = "hard",
+    count: Annotated[int, typer.Option(help="How many tickets.")] = 3,
+    seed: Annotated[int | None, typer.Option(help="Same seed, same tickets.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """Start a skills test."""
+    _not_in_test("start another test")
+    try:
+        chosen = progress.pick(tier, count, seed)
+    except progress.ExamError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=2) from None
+    par = sum(sc.par_minutes for sc in chosen)
+    console.print(
+        f"[bold]Skills test[/bold]: {len(chosen)} tickets, {tier} tier, par {par:g} min total.\n"
+        "Rules: no hints, no dev commands. Every minute over a ticket's par costs "
+        f"{scenarios.OVERTIME_PER_MIN} points (up to {scenarios.OVERTIME_MAX}). "
+        "lab scenario submit moves to the next ticket, lab scenario abandon skips one (0 points).\n"
+        f"Pass: average {progress.PASS_AVG}+ and every ticket fixed."
+    )
+    if not yes:
+        typer.confirm("Ready? The clock starts now", abort=True)
+    test, first = progress.start_test(_store(), clock.now(), tier, count, seed)
+    console.print(f"\n[bold]--- Skills test: ticket 1 of {len(test['queue'])} ---[/bold]  "
+                  f"(par {first.par_minutes:g} min)\n")  # fmt: skip
+    _brief(first)
+    console.print(
+        "\n[dim]lab scenario commands for the cheat sheet. lab test status any time.[/dim]"
+    )
+
+
+@test_app.command("status")
+def test_status() -> None:
+    """Where you are in the skills test."""
+    with _session(audit=False) as ses:
+        test = progress.active_test(ses.tx)
+        started = ses.tx.get_meta(scenarios.STARTED)
+        now = ses.now
+    if test is None:
+        console.print("No skills test running. [bold]lab test start[/bold] to begin.")
+        return
+    sc = progress.current(test)
+    on = (now - datetime.fromisoformat(started)).total_seconds() / 60 if started else 0
+    total = (now - datetime.fromisoformat(test["started"])).total_seconds() / 60
+    over = " [red](over par)[/red]" if on > sc.par_minutes else ""
+    console.print(
+        f"Ticket {test['index'] + 1} of {len(test['queue'])}: [bold]{sc.title}[/bold] "
+        f"({sc.difficulty})\n{on:.0f} of {sc.par_minutes:g} min{over}, "
+        f"{total:.0f} min into the test"
+    )
+    for r in test["results"]:
+        console.print(f"  done: {scenarios.find(r['id']).title}  {r['score']}/100")
+
+
+@test_app.command("abandon")
+def test_abandon(
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """End the skills test now. Tickets not done score 0."""
+    if not yes:
+        typer.confirm("End the skills test? Unfinished tickets score 0", abort=True)
+    with _store().transaction() as tx:
+        test = progress.abandon_test(tx, clock.now())
+    if test is None:
+        console.print("No skills test running.")
+        return
+    _test_report(test)
+
+
+def _test_report(test: dict) -> None:
+    rep = progress.report(test)
+    console.print("\n[bold]=== Skills test report ===[/bold]")
+    t = Table("Ticket", "Tier", "Score", "Time", "Par", "Verdict")
+    for r in test["results"]:
+        sc = scenarios.find(r["id"])
+        t.add_row(sc.title, sc.difficulty, _score(r["score"]), f"{r['minutes']:.0f}m",
+                  f"{r['par']:g}m", r["verdict"])  # fmt: skip
+    console.print(t)
+    t = Table("Skill", "Score", title="By skill")
+    for skill, v in rep["skills"].items():
+        t.add_row(skill, _score(round(v)))
+    console.print(t)
+    result = "[green]PASS[/green]" if rep["passed"] else "[red]FAIL[/red]"
+    console.print(
+        f"Average {rep['average']:g}/100, {rep['minutes']:.0f} min against a par of "
+        f"{rep['par']:g}. {result}"
+    )
+    weak = [k for k, v in rep["skills"].items() if v < progress.PASS_AVG]
+    if weak:
+        console.print(f"Work on: {', '.join(weak)}. lab scenario list shows tickets for each.")
 
 
 if __name__ == "__main__":

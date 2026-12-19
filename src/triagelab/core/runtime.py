@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 
-from triagelab.core import clock, sim
+from triagelab.core import clock, eventsvc, sim
 from triagelab.core.actions import Result
 from triagelab.core.derive import View, derive
 from triagelab.core.models import NodeState
@@ -45,4 +45,6 @@ def session(
         if channel and command:
             tx.audit(now, channel, command)
         yield Session(tx, node, view, now, channel)
+        if derive(node, now).bmc_up:
+            eventsvc.deliver_new(tx, node, now)
         tx.save(node)

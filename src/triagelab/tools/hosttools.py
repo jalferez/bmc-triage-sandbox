@@ -454,7 +454,8 @@ def lsblk(env: Env, args: list[str]) -> int:
 
 # nvme-cli
 
-from triagelab.core.hwerrors import NVME_FW, NVME_MODEL, NVME_SN  # noqa: E402
+from triagelab.core.firmware import installed as _fw_installed  # noqa: E402
+from triagelab.core.hwerrors import NVME_MODEL, NVME_SN  # noqa: E402
 
 
 def nvme(env: Env, args: list[str]) -> int:
@@ -468,6 +469,7 @@ def nvme(env: Env, args: list[str]) -> int:
     with env.session() as s:
         gone = _nvme_gone(s)
         temp = s.view.readings.get("nvme0_temp")
+        fw = _fw_installed(s.node, "NVME")
     if cmd == "list":
         print(
             f"{'Node':<21} {'SN':<20} {'Model':<40} {'Namespace':<9} "
@@ -477,7 +479,7 @@ def nvme(env: Env, args: list[str]) -> int:
         if not gone:
             print(
                 f"{'/dev/nvme0n1':<21} {NVME_SN:<20} {NVME_MODEL:<40} {1:<9} "
-                f"{'3.84  TB /   3.84  TB':<26} {'512   B +  0 B':<16} {NVME_FW}"
+                f"{'3.84  TB /   3.84  TB':<26} {'512   B +  0 B':<16} {fw}"
             )
         return 0
     if cmd in ("smart-log", "error-log"):

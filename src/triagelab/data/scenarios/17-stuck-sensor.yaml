@@ -1,0 +1,41 @@
+id: stuck-sensor
+title: A temperature that never moves
+difficulty: medium
+skills: [sensors, i2c, judgment]
+par: 8m
+brief: |
+  TICKET 4697  node01  P4
+  Opened by: monitoring (data quality)
+
+  node01's Riser1 Temp has been reporting exactly 41 C for days. Every other
+  node's riser temperature moves around a little all the time. Is the sensor
+  broken or is the BMC? Fix whatever it is.
+
+  node01 has a maintenance window today, downtime is OK.
+elapsed: 1h
+events:
+  - at: 0
+    fault: {type: sensor_stuck, target: riser1_temp, params: {value: 41.0}}
+evidence: [sensors, i2c]
+prefer: [replace:RISER1]
+root_cause:
+  choices:
+    - the BMC's sensor daemon is stuck
+    - the temperature chip on the riser stopped updating; its own register is stuck too
+    - the riser really runs at exactly 41 C
+    - a BMC firmware bug
+  answer: 2
+hints:
+  - Read the sensor a few times a minute apart (ipmitool sensor get "Riser1 Temp"). Then read a neighbor the same way.
+  - "Which chip is it? ipmitool sdr / lab hw parts / i2cdetect on bus 2. Read it yourself: i2cget -f -y 2 0x4a 0x00"
+  - If the chip's own register is frozen, a BMC reset won't help. Which part is the chip on?
+debrief: |
+  Riser1 Temp reads 41.000 every single time, while the sensors around it
+  wander by half a degree. Reading the chip directly (i2cget -f -y 2 0x4a
+  0x00) gives 0x29 = 41 every time too, so the BMC is reporting faithfully
+  what the chip says, and the chip stopped converting. That rules out the
+  BMC (a reset changes nothing) and a firmware bug (compare the coolant flow
+  ticket, where the chip read fine and the BMC was wrong).
+
+  The chip sits on RISER1 (lab hw parts). Replace the riser in the window.
+  A stuck sensor matters: if the riser really got hot, nothing would alarm.

@@ -94,6 +94,13 @@ def discrete_sensors(view: View) -> list[Discrete]:
             state, st = "Device Absent", "cr"
         elif not psu.ac_present:
             state, st = "Presence detected, Power Supply AC lost", "cr"
+        elif psu.id in view.psu_failed:
+            state, st = "Presence detected, Failure detected", "cr"
+        elif psu.id in view.psu_updating:
+            state, st = "Presence detected", "nc"  # output off while it flashes
+        elif psu.id in view.psu_warn:
+            state, st = "Presence detected, Predictive failure", "nc"
+            psus_ok += 1
         else:
             state, st = "Presence detected", "ok"
             psus_ok += 1

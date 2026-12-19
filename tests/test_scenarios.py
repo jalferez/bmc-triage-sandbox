@@ -1,5 +1,4 @@
 import json
-import shlex
 
 import pytest
 from typer.testing import CliRunner
@@ -8,22 +7,8 @@ from triagelab.cli.main import app
 from triagelab.console.uefishell import Shell
 from triagelab.core import clock, scenarios
 from triagelab.core.runtime import session
-from triagelab.tools.__main__ import run
 
 runner = CliRunner()
-
-
-@pytest.fixture
-def sh(store, capsys, monkeypatch):
-    monkeypatch.setenv("TRIAGELAB_FAST", "1")
-
-    def _run(ctx, line):
-        parts = shlex.split(line)
-        code = run(ctx, parts[0], parts[1:], store=store)
-        out = capsys.readouterr()
-        return code, out.out + out.err
-
-    return _run
 
 
 def lab(*args, input=None):

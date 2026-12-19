@@ -1,6 +1,8 @@
 id: false-leak
 title: Leak alarm, but the tray is dry
 difficulty: medium
+skills: [cooling, sensors, judgment]
+par: 8m
 brief: |
   TICKET 4519  node01  P2
   Opened by: DC tech (Maria)

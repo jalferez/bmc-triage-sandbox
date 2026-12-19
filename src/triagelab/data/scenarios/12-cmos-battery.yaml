@@ -1,0 +1,48 @@
+id: cmos-battery
+title: Didn't come back after the power work
+difficulty: medium
+skills: [boot, sensors, power, logs]
+par: 8m
+brief: |
+  TICKET 4655  node01  P2
+  Opened by: DC ops
+
+  Planned power work on row 3 last night: both PDU feeds were off for about
+  ten minutes. Every node in the row came back except node01. The console
+  shows some kind of shell. Get it back up, and make sure it comes back on
+  its own the next time we cut power.
+elapsed: 9h
+events:
+  - at: 0
+    fault: {type: cmos_battery, target: CMOS_BATTERY}
+  - at: 1h
+    ac: lost
+  - at: 1h10m
+    ac: restored
+checks: [faults, host_os, boots]
+evidence: [sel, sensors]
+prefer: [replace:CMOS_BATTERY]
+root_cause:
+  choices:
+    - a BIOS update loaded Setup defaults
+    - the CMOS battery is flat, so losing AC wiped the BIOS settings and the boot order went back to defaults (network first)
+    - the boot loader on the disk got deleted
+    - the NVMe drive didn't survive the power cut
+  answer: 2
+hints:
+  - "lab console host: where does it end up, and what did it try first?"
+  - On the BMC, read the SEL and the sensors. Anything about the board's battery?
+  - VBAT under 2.6 V means the coin cell can't hold the BIOS settings while AC is off. Replace it (host off first), then put the OS first in the boot order again (Setup, bcfg in the shell, or Redfish Boot.BootOrder).
+debrief: |
+  VBAT has been reading about 2.3 V (SEL "VBAT: Lower Critical going low").
+  The CR2032 on the board keeps the BIOS settings (NVRAM/CMOS) and the clock
+  alive while there's no AC at all. Normally the BMC's standby power covers
+  that, but last night both feeds were off and the board went fully dark.
+  With a flat battery the settings were lost: POST printed "CMOS checksum
+  error - Defaults loaded", the defaults put network boot first, PXE timed
+  out, the USB stick has no loader, and it landed in the UEFI shell. The
+  clock went back to 2025-01-01 too (rtc_cmos line and "System time before
+  build time" in dmesg if you booted it by hand).
+
+  Fixing the boot order gets it up, but the next power cut does it all
+  again. Replace the battery and set the boot order back.

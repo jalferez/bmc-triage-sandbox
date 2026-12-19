@@ -81,6 +81,26 @@ def _nvme_slot(node: NodeState, target: str) -> str:
     return target
 
 
+def _sensor(node: NodeState, target: str) -> str:
+    ids = [x.id for x in node.chassis.sensors if x.source]
+    if target not in ids:
+        raise FaultError(f"unknown sensor {target!r}, expected one of the I2C sensors: {ids}")
+    return target
+
+
+def _sensor_fixes(node: NodeState, target: str) -> list[str]:
+    src = node.sensor(target).source
+    assert src is not None
+    dev = next(d for d in node.i2c_bus(src.bus).devices if d.addr == src.addr)
+    return [f"replace:{dev.fru}"] if dev.fru and dev.fru != "SYSBOARD" else []
+
+
+def _cmos(node: NodeState, target: str) -> str:
+    if target != "CMOS_BATTERY":
+        raise FaultError("cmos_battery only goes on CMOS_BATTERY")
+    return target
+
+
 def parse_i2c_target(target: str) -> tuple[int, int]:
     # "3:0x48" -> (3, 0x48)
     try:
@@ -167,6 +187,37 @@ FAULT_TYPES: dict[str, FaultType] = {
             fixes=lambda n, t: [f"reseat:{t}", f"replace:{t}"],
         ),
         FaultType(
+            "sensor_stuck",
+            "sensor reports the same value forever; chip_ok=true means the chip is fine "
+            "and the BMC is misreading it",
+            defaults={"value": None, "chip_ok": False},
+            check_target=_sensor,
+            fixes=_sensor_fixes,
+        ),
+        FaultType(
+            "pcie_fatal",
+            "fatal (uncorrectable) PCIe error some time after every boot: the host panics "
+            "and the BMC watchdog resets it. part=RISER1 puts the fault on the riser",
+            defaults={"crash_after_s": 1200.0, "part": None},
+            check_target=_slot,
+            fixes=lambda n, t: [],  # filled in by inject(), depends on params["part"]
+        ),
+        FaultType(
+            "cmos_battery",
+            "CMOS coin cell is flat: VBAT reads low, and after the next AC loss the BIOS "
+            "settings and the clock go back to defaults",
+            defaults={"volts": 2.31},
+            check_target=_cmos,
+            fixes=lambda n, t: ["replace:CMOS_BATTERY"],
+        ),
+        FaultType(
+            "psu_fan_fail",
+            "PSU fan stops: PSU temperature climbs until the PSU shuts itself down",
+            defaults={"rise_c": 48.0, "tau_s": 900.0, "trip_c": 75.0},
+            check_target=_psu,
+            fixes=lambda n, t: [f"replace:{t}"],
+        ),
+        FaultType(
             "dimm_training_failure",
             "DIMM fails memory training, POST hangs on the next boot",
             check_target=_dimm,
@@ -187,13 +238,20 @@ def inject(
     if ft is None:
         raise FaultError(f"unknown fault type {fault_type!r}, expected one of {list(FAULT_TYPES)}")
     target = ft.check_target(node, target)
+    merged = {**ft.defaults, **(params or {})}
+    fixed_by = ft.fixes(node, target)
+    if fault_type == "pcie_fatal":
+        part = merged.get("part") or target
+        if part not in (target, "RISER1"):
+            raise FaultError(f"pcie_fatal part must be {target} or RISER1")
+        fixed_by = [f"replace:{part}"]
     fault = Fault(
         id=f"f{len(node.faults) + 1}",
         type=fault_type,
         target=target,
-        params={**ft.defaults, **(params or {})},
+        params=merged,
         injected_at=now,
-        fixed_by=ft.fixes(node, target),
+        fixed_by=fixed_by,
     )
     node.faults.append(fault)
     return fault

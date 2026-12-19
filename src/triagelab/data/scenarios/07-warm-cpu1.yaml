@@ -1,6 +1,8 @@
 id: warm-cpu1
 title: CPU1 runs hot, CPU0 is fine
 difficulty: hard
+skills: [cooling, sensors, judgment]
+par: 10m
 brief: |
   TICKET 4588  node01  P3
   Opened by: monitoring

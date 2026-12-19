@@ -1,6 +1,8 @@
 id: ecc-reboot
 title: Rebooted itself overnight
 difficulty: medium
+skills: [memory, logs]
+par: 8m
 brief: |
   TICKET 4630  node01  P2
   Opened by: app team

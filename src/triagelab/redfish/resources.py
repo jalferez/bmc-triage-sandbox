@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from triagelab.core import hwerrors
+from triagelab.core import firmware, hwerrors
 from triagelab.core.derive import View
 from triagelab.core.models import (
     Health,
     LogEntry,
+    LogName,
     NodeState,
     PcieDevice,
     PowerState,
@@ -91,12 +92,18 @@ def service_root(node: NodeState) -> dict:
         "Managers": link(f"{V1}/Managers"),
         "SessionService": link(f"{V1}/SessionService"),
         "AccountService": link(f"{V1}/AccountService"),
+        "UpdateService": link(f"{V1}/UpdateService"),
+        "TaskService": link(f"{V1}/TaskService"),
+        "EventService": link(f"{V1}/EventService"),
         "Links": {"Sessions": link(f"{V1}/SessionService/Sessions")},
     }
 
 
 def odata_doc() -> dict:
-    names = ["Systems", "Chassis", "Managers", "SessionService", "AccountService"]
+    names = [
+        "Systems", "Chassis", "Managers", "SessionService", "AccountService", "UpdateService",
+        "TaskService", "EventService",
+    ]  # fmt: skip
     return {
         "@odata.context": f"{V1}/$metadata",
         "value": [{"name": "Service", "kind": "Singleton", "url": f"{V1}/"}]
@@ -109,7 +116,8 @@ _SCHEMAS = [
     "PCIeFunction", "Storage", "Drive", "Chassis", "Sensor", "PowerSubsystem", "PowerSupply",
     "PowerSupplyMetrics", "ThermalSubsystem", "LeakDetection", "LeakDetector", "Manager",
     "ManagerNetworkProtocol", "EthernetInterface", "LogService", "LogEntry", "SessionService",
-    "Session", "AccountService", "ManagerAccount",
+    "Session", "AccountService", "ManagerAccount", "UpdateService", "SoftwareInventory",
+    "TaskService", "Task", "EventService", "EventDestination", "Event",
 ]  # fmt: skip
 
 
@@ -488,7 +496,7 @@ def drive(view: View) -> dict:
         "Manufacturer": VENDOR,
         "Model": hwerrors.NVME_MODEL,
         "SerialNumber": hwerrors.NVME_SN,
-        "Revision": hwerrors.NVME_FW,
+        "Revision": firmware.installed(view.node, "NVME"),
         "CapacityBytes": hwerrors.NVME_BYTES,
         "BlockSizeBytes": 512,
         "Protocol": "NVMe",
@@ -629,13 +637,17 @@ def psu_health(view: View, psu_id: str) -> tuple[str, str]:
     p = next(p for p in view.node.chassis.psus if p.id == psu_id)
     if not p.present:
         return "Absent", "OK"
-    if not p.ac_present:
+    if psu_id in view.psu_updating:
+        return "Updating", "OK"
+    if not p.ac_present or psu_id in view.psu_failed:
         return "Enabled", "Critical"
+    if psu_id in view.psu_warn:
+        return "Enabled", "Warning"
     return "Enabled", "OK"
 
 
 def power_subsystem(node: NodeState, view: View) -> dict:
-    ok = not view.psu_lost
+    ok = not view.psu_off
     psus = [f"{CHASSIS}/PowerSubsystem/PowerSupplies/{p.id}" for p in node.chassis.psus]
     return {
         "@odata.id": f"{CHASSIS}/PowerSubsystem",
@@ -680,7 +692,7 @@ def power_supply(node: NodeState, view: View, psu_id: str) -> dict | None:
         "Manufacturer": VENDOR,
         "Model": p.model,
         "SerialNumber": f"SBXPS{n:07d}",
-        "FirmwareVersion": "1.03",
+        "FirmwareVersion": firmware.installed(node, p.id),
         "PowerCapacityWatts": p.capacity_w,
         "PowerSupplyType": "AC",
         "InputNominalVoltageType": "AC200To240V",
@@ -877,7 +889,12 @@ def ethernet_interface(node: NodeState) -> dict:
     }
 
 
-LOGS = {"SEL": ("System Event Log", "SEL"), "Journal": ("BMC Journal", "Event")}
+LOGS = {
+    "SEL": ("System Event Log", "SEL"),
+    "Journal": ("BMC Journal", "Event"),
+    "UpdateHistory": ("Firmware Update History", "Event"),
+}
+LOG_SOURCE = {"SEL": LogName.SEL, "Journal": LogName.EVENT, "UpdateHistory": LogName.FWHISTORY}
 
 
 def log_services() -> dict:
@@ -900,7 +917,7 @@ def log_service(node: NodeState, view: View, log_id: str) -> dict | None:
         "Name": name,
         "ServiceEnabled": True,
         "LogEntryType": kind,
-        "MaxNumberOfRecords": 3639 if log_id == "SEL" else 10000,
+        "MaxNumberOfRecords": {"SEL": 3639, "UpdateHistory": 500}.get(log_id, 10000),
         "OverWritePolicy": "WrapsWhenFull",
         "DateTime": view.now.isoformat(timespec="seconds"),
         "Entries": link(f"{MGR}/LogServices/{log_id}/Entries"),
@@ -930,6 +947,8 @@ _SENSOR_TYPE = {
     "OS Critical Stop": "OS Stop/Shutdown",
     "Watchdog 2": "Watchdog",
     "Management Subsystem Health": "Management Subsystem Health",
+    "Version Change": "VersionChange",
+    "Critical Interrupt": "CriticalInterrupt",
 }
 
 
@@ -1034,4 +1053,47 @@ def account(node: NodeState, uid: str) -> dict | None:
         "Locked": False,
         "Password": None,
         "AccountTypes": ["Redfish", "IPMI"],
+    }
+
+
+# events
+
+EVENTS = f"{V1}/EventService"
+
+
+def event_service() -> dict:
+    return {
+        "@odata.id": EVENTS,
+        "@odata.type": "#EventService.v1_10_0.EventService",
+        "Id": "EventService",
+        "Name": "Event Service",
+        "ServiceEnabled": True,
+        "DeliveryRetryAttempts": 3,
+        "DeliveryRetryIntervalSeconds": 30,
+        "EventFormatTypes": ["Event"],
+        "RegistryPrefixes": ["ResourceEvent", "Base"],
+        "Status": status(),
+        "Subscriptions": link(f"{EVENTS}/Subscriptions"),
+        "Actions": {
+            "#EventService.SubmitTestEvent": {
+                "target": f"{EVENTS}/Actions/EventService.SubmitTestEvent"
+            }
+        },
+    }
+
+
+def event_destination(sid: str, sub: dict) -> dict:
+    health = "OK" if sub["failures"] == 0 else "Warning"
+    return {
+        "@odata.id": f"{EVENTS}/Subscriptions/{sid}",
+        "@odata.type": "#EventDestination.v1_13_0.EventDestination",
+        "Id": sid,
+        "Name": f"Event Subscription {sid}",
+        "Destination": sub["Destination"],
+        "Context": sub["Context"],
+        "Protocol": "Redfish",
+        "SubscriptionType": "RedfishEvent",
+        "EventFormatType": "Event",
+        "DeliveryRetryPolicy": "RetryForever",
+        "Status": status("Enabled", health),
     }

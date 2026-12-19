@@ -1,9 +1,13 @@
-"""curl, for talking to the BMC's Redfish service.
+"""curl, for talking to the BMC's Redfish service and the firmware repo.
 
 On the BMC: https://localhost, https://127.0.0.1 or its own IP. From the host:
-only the BMC's IP (the host has no web server of its own). The BMC has a
-self-signed cert like every BMC out of the box, so you need -k. Plain http://
-is refused (port 80 is closed).
+only the BMC's IP (the host has no web server of its own), and only while the
+BMC's network settings are right. The BMC has a self-signed cert like every
+BMC out of the box, so you need -k. Plain http:// is refused (port 80 is
+closed).
+
+http://fwrepo.lab is the firmware repo: images and release notes, plain http
+like most internal mirrors.
 
 Supports the flags people actually use for Redfish:
   -k -s -S -i -v -f -L -u USER[:PASS] -X METHOD -H 'Name: value'
@@ -19,6 +23,7 @@ from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from triagelab.core import eventsvc, firmware, netcheck
 from triagelab.redfish import client
 from triagelab.tools.common import Env, Usage
 
@@ -191,8 +196,17 @@ def curl(env: Env, args: list[str]) -> int:
     host = url.hostname or ""
     with env.session() as s:
         bmc_ip = s.node.manager.ip_address
+        reachable = netcheck.bmc_reachable(s.node)
     if url.scheme not in ("http", "https"):
         return _fail(opts, 1, f'Protocol "{url.scheme}" not supported')
+    if host == firmware.REPO_HOST:
+        return _repo(opts, url, firmware.repo_get)
+    if host in eventsvc.LISTENER_HOSTS:
+        return _repo(opts, url, lambda path: _listener(env, path), name="sbx-monitor")
+    if env.ctx == "host" and host == bmc_ip and not reachable:
+        port = url.port or (443 if url.scheme == "https" else 80)
+        msg = f"Failed to connect to {host} port {port} after 3002 ms: Timeout was reached"
+        return _fail(opts, 28, msg)
     # on the BMC its own web server is local; from the host it's across the network
     local = env.ctx == "bmc" and host in ("localhost", "127.0.0.1")
     if host in ("localhost", "127.0.0.1") and not local:
@@ -284,15 +298,76 @@ def curl(env: Env, args: list[str]) -> int:
     out = res.body.decode(errors="replace")
     if "i" in opts.flags:
         out = "\r\n".join([status_line, *(f"{k}: {v}" for k, v in resp_headers), "", out])
-    if opts.output:
-        Path(opts.output).write_text(out)
-        if "s" not in opts.flags:
-            _err(f"  % Total    % Received\n100  {len(out):>5}  100  {len(out):>5}")
-    else:
-        sys.stdout.write(out)
-        sys.stdout.flush()
+    _write(opts, out)
     if verbose:
         _err(f"* Connection #0 to host {host} left intact")
+    return 0
+
+
+def _write(opts: _Opts, out: str) -> None:
+    if not opts.output or opts.output == "-":
+        sys.stdout.write(out)
+        sys.stdout.flush()
+        return
+    Path(opts.output).write_text(out)
+    if "s" not in opts.flags:
+        n = len(out.encode())
+        _err("  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current")
+        _err("                                 Dload  Upload   Total   Spent    Left  Speed")
+        _err(
+            f"100 {n:>5}  100 {n:>5}    0     0  {n * 21:>5}      0 "
+            "--:--:-- --:--:-- --:--:-- " + f"{n * 22:>5}"
+        )
+
+
+_BINARY = (".img", ".bin", ".hex", ".fw")
+
+
+def _listener(env: Env, path: str) -> tuple[int, str]:
+    if path.rstrip("/") != "/events":
+        return 404, "not found, try /events\n"
+    with env.session() as s:
+        return 200, eventsvc.listener_page(s.tx)
+
+
+def _repo(opts: _Opts, url, get, name: str = "sbx-fwrepo") -> int:
+    """GET from the firmware repo or the monitoring box. Plain http on port 80."""
+    host = url.hostname
+    port = url.port or (443 if url.scheme == "https" else 80)
+    if url.scheme == "https" or port != 80:
+        msg = f"Failed to connect to {host} port {port} after 1 ms: Couldn't connect to server"
+        return _fail(opts, 7, msg)
+    method = (opts.method or ("POST" if opts.data else "GET")).upper()
+    status, body = (
+        (405, "Method Not Allowed\n") if method not in ("GET", "HEAD") else (get(url.path or "/"))
+    )
+    ctype = "application/octet-stream" if url.path.endswith(_BINARY) else "text/plain"
+    if status == 404:
+        ctype = "text/html"
+    phrase = HTTPStatus(status).phrase
+    head = [f"HTTP/1.1 {status} {phrase}", f"Server: {name}", f"Content-Type: {ctype}",
+            f"Content-Length: {len(body.encode())}"]  # fmt: skip
+    if "v" in opts.flags:
+        ip = "192.0.2.50" if host in eventsvc.LISTENER_HOSTS else "192.0.2.200"
+        _err(f"*   Trying {ip}:80...\n* Connected to {host} ({ip}) port 80")
+        _err(f"> {method} {url.path or '/'} HTTP/1.1\n> Host: {host}\n>")
+        for h in head:
+            _err(f"< {h}")
+        _err("<")
+    if "f" in opts.flags and status >= 400:
+        return _fail(opts, 22, f"The requested URL returned error: {status}")
+    if ctype == "application/octet-stream" and not opts.output and sys.stdout.isatty():
+        print(
+            'Warning: Binary output can mess up your terminal. Use "--output -" to tell \n'
+            'Warning: curl to output it to your terminal anyway, or consider "--output \n'
+            'Warning: <FILE>" to save to a file.',
+            file=sys.stderr,
+        )
+        return 23
+    out = body if method == "GET" else ""
+    if "i" in opts.flags:
+        out = "\r\n".join([*head, "", out])
+    _write(opts, out)
     return 0
 
 

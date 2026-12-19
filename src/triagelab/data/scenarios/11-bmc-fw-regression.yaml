@@ -1,0 +1,48 @@
+id: bmc-fw-regression
+title: Slow since the BMC update
+difficulty: hard
+skills: [firmware, sensors, i2c, redfish, judgment]
+par: 10m
+brief: |
+  TICKET 4671  node01  P2
+  Opened by: app team
+
+  Since this morning every job on node01 runs about 30% slower than on the
+  other nodes in the row. Nothing changed on the host. Change CHG-2207 last
+  night updated the BMC firmware on the whole row (BMC only). node01 is the
+  oldest node in the row. Facilities says the row's cooling loop is normal.
+
+  node01 is in the middle of a job, keep the host up.
+elapsed: 10h
+events:
+  - at: 1h
+    firmware: {component: BMC, version: 1.5.0-sandbox}
+evidence: [sensors, journal, updates]
+prefer: [firmware:BMC]
+no_downtime: true
+root_cause:
+  choices:
+    - the coolant loop lost flow, the row's pumps are struggling
+    - the coolant monitor chip on the manifold died
+    - BMC 1.5.0 misreads the flow register on this node's older coolant monitor, sees 0 L/min and caps CPU power
+    - the CPU cold plates are clogged and the CPUs are throttling
+  answer: 3
+hints:
+  - Slow with nothing changed on the host. What is the BMC doing to the CPUs? (journalctl -p warning, CPU power sensors)
+  - Coolant Flow says 0 L/min. With really no flow, what would the CPU temps, coolant temps and pressures do? Do they?
+  - "Ask the chip yourself: i2cget -f -y 5 0x3a 0x10 is flow x 10. Then check what changed last night: the UpdateHistory log in Redfish, and http://fwrepo.lab/bmc/RELEASE-NOTES.txt"
+  - "SimpleUpdate with ImageURI http://fwrepo.lab/bmc/sbx-bmc-1.5.1.img (or go back to 1.4.2). The BMC reboots, the host doesn't."
+debrief: |
+  After CHG-2207 the BMC came back on 1.5.0 and from that moment Coolant Flow
+  read 0 L/min. The BMC treats that as critical flow: SEL "Coolant Flow: Lower
+  Critical going low", Cooling Status "Flow Critical", and sbx-coold enters
+  failsafe and caps CPU power to 70%. That cap is the 30%.
+
+  Nothing else agrees with "no flow". CPU and coolant temps are normal, the
+  pressures are normal, and the coolant monitor itself (i2cget 5 0x3a 0x10)
+  still returns about 0x10 = 1.6 L/min. The hardware is fine, the BMC is
+  reading it wrong. The update history shows the version change, and the
+  1.5.1 release notes describe exactly this on rev A monitors (the oldest
+  nodes have those). Update to 1.5.1, or roll back to 1.4.2: after the BMC
+  reboots the flow reads right and failsafe ends. Swapping the manifold costs
+  downtime and a part, and doesn't help.
