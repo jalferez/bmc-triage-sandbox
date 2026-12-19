@@ -3,6 +3,21 @@
 Every version is a git tag. To go back to one, see [Versions](#versions) at
 the bottom.
 
+## 0.6.0 (2026-12-19)
+
+For people who've never touched a server.
+
+- `lab map`: the node drawn out from its current state. BMC and host side by
+  side, what each runs on and remembers, the links between them (KCS, SOL,
+  power, POST codes), every I2C bus and PCIe slot.
+- `lab map PART`: one part explained. What it is, which computer can see it,
+  the commands to check it, and whether to reseat or replace.
+- `lab guide`: nine common symptoms, and for each one whether to start at
+  the BMC or the host, the steps, and the usual causes.
+- Both are free, even during a skills test.
+- New docs/HOW_IT_WORKS.md: two computers in one box, standby vs main power,
+  who talks to whom, what survives a reboot, where to look first.
+
 ## 0.5.1 (2026-12-19)
 
 - Skills test: `lab test abandon` (or `lab scenario abandon`, or

@@ -95,6 +95,20 @@ exit
 If all of that works, you're set. `lab reset -y` puts the node back to healthy
 at any point.
 
+## New to servers?
+
+A server is two computers in one box: the BMC, which runs on standby power
+and watches everything, and the host, which is the server itself. Knowing
+which one can see what is most of the job.
+
+```bash
+lab map                  # the node drawn out: BMC, host, and every wire between them
+lab map PSU1             # one part: what it is, who sees it, how to check it
+lab guide                # what you're seeing -> start at the BMC or the host
+```
+
+Then read [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md). It's short.
+
 ## Work a ticket
 
 ```bash
@@ -137,6 +151,7 @@ happened since the last one.
 
 | | |
 |---|---|
+| [HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) | New to servers? Start here: BMC vs host, what talks to what, where to look first |
 | [TUTORIAL.md](docs/TUTORIAL.md) | First ticket, step by step |
 | [COMMANDS.md](docs/COMMANDS.md) | Every command, the hardware map, injecting faults by hand |
 | [SCENARIOS.md](docs/SCENARIOS.md) | The tickets, grading, skills tests, writing your own |

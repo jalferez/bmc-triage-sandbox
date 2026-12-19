@@ -43,6 +43,9 @@ Run these from your normal terminal (with the venv active).
 | `lab hw parts` | Every part, what's on it (card, chips and their I2C addresses), and whether it hot-swaps |
 | `lab hw reseat <part>` | Pull a part and push it back in |
 | `lab hw replace <part>` | Swap a part for a known good one |
+| `lab map` | The node drawn out: BMC and host, I2C buses, PCIe slots, and the links between them |
+| `lab map <part>` | One part (`BMC`, `HOST`, `PSU1`, `SLOT2`, `CPU0_MEM2`, ...): what it is, who can see it, how to check it, reseat or replace |
+| `lab guide [N]` | Symptoms and where to start (BMC or host); `lab guide 3` shows the steps for one. See [HOW_IT_WORKS.md](HOW_IT_WORKS.md) |
 | `lab --db PATH ...` | Use a different node database (or set `TRIAGELAB_DB`). Default: `~/.local/share/triagelab/node.db` |
 | `lab --version` | Show version |
 

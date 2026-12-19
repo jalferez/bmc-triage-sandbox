@@ -73,6 +73,8 @@ is [COMMANDS.md](COMMANDS.md).
 | `lab scenario hint` | Next hint (5 points, free in the tutorial) |
 | `lab scenario submit` | Done: answer the root cause question and get graded |
 | `lab scenario abandon` | Give up and see the answer |
+| `lab map [PART]` | How the node fits together, or one part: who sees it, how to check it. Free |
+| `lab guide [N]` | Where to look first for a symptom: BMC or host. Free |
 | `lab status` | Host power, boot progress, POST code, BMC state |
 | `lab progress` | Your history: tickets, skills, what keeps costing you points |
 | `lab test start` | Timed skills test, harder tickets back to back |
@@ -287,6 +289,8 @@ many skills as possible, easier ones first. The rules:
 
 - No hints, and no `lab fault` / `lab debug` / spoiler commands. Want
   hints on a ticket? Play it on its own: `lab scenario start NAME`.
+- `lab map` and `lab guide` still work. They explain the hardware, not the
+  ticket.
 - `lab scenario submit` grades the ticket and starts the next one.
   `lab test skip` skips it for 0. `lab test abandon` (or
   `lab scenario abandon`) ends the whole test.

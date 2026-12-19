@@ -16,7 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from triagelab import __version__
-from triagelab.core import actions, baseline, clock, faults, progress, scenarios
+from triagelab.core import actions, baseline, clock, faults, guide, progress, scenarios
 from triagelab.core.actions import ActionError, ResetType
 from triagelab.core.models import LogName, NodeState
 from triagelab.core.runtime import Session, session
@@ -253,6 +253,64 @@ def hw_replace(part: str) -> None:
         _done(ses.record(actions.hw(ses.tx, ses.node, ses.now, "replace", part)))
 
 
+# learning aids (no spoilers, fine during a scenario or a test)
+
+
+@app.command("map")
+def map_cmd(
+    part: Annotated[
+        str | None, typer.Argument(help="A part, e.g. BMC, HOST, PSU1, SLOT2, CPU0_MEM2")
+    ] = None,
+) -> None:
+    """How the node fits together: which computer sees which part, and how."""
+    with _session(audit=False) as ses:
+        if part is None:
+            console.print("\n".join(guide.node_map(ses.node)), highlight=False, markup=False)
+            return
+        info = guide.part_info(ses.node, part)
+    if info is None:
+        err.print(
+            f"[red]No part called {part}.[/red] lab map shows the whole node, "
+            "lab hw parts lists the parts you can touch."
+        )
+        raise typer.Exit(code=1)
+    console.print(f"[bold]{part.upper()}[/bold]")
+    console.print(info.what, highlight=False)
+    console.print(f"\n[bold]Who sees it[/bold]\n{info.seen_by}", highlight=False)
+    console.print("\n[bold]How to check it[/bold]")
+    for line in info.check:
+        console.print(f"  {line}", highlight=False, markup=False)
+    console.print(f"\n[bold]Hands on[/bold]\n{info.hands_on}", highlight=False)
+
+
+@app.command("guide")
+def guide_cmd(
+    number: Annotated[int | None, typer.Argument(help="Symptom number from the list")] = None,
+) -> None:
+    """Where to look first: BMC or host, by symptom."""
+    if number is None:
+        console.print(f"[bold]Rule one[/bold]\n{guide.FIRST_RULE}\n", highlight=False)
+        console.print("[bold]What are you seeing?[/bold]")
+        for i, sym in enumerate(guide.SYMPTOMS, 1):
+            console.print(f"  {i}. {sym.title}", highlight=False)
+        console.print("\n[dim]lab guide N for the steps. lab map for how the parts connect.[/dim]")
+        return
+    if not 1 <= number <= len(guide.SYMPTOMS):
+        n = len(guide.SYMPTOMS)
+        err.print(f"[red]Pick a number from 1 to {n}.[/red] lab guide lists them.")
+        raise typer.Exit(code=1)
+    sym = guide.SYMPTOMS[number - 1]
+    console.print(f"[bold]{sym.title}[/bold]", highlight=False)
+    console.print(f"\n[bold]Start at:[/bold] {sym.start}", highlight=False)
+    console.print("\n[bold]Steps[/bold]")
+    for i, step in enumerate(sym.steps, 1):
+        console.print(f"  {i}. {step}", highlight=False, markup=False)
+    console.print("\n[bold]Usual causes[/bold]")
+    for c in sym.causes:
+        console.print(f"  - {c}", highlight=False, markup=False)
+    console.print(f"\n[dim]{guide.FIRST_RULE}[/dim]", highlight=False)
+
+
 # dev tools (these give away the answers)
 
 
@@ -467,7 +525,9 @@ def scenario_start(
         raise typer.Exit(code=1) from None
     _brief(sc)
     console.print(
-        "\n[dim]Every command you can use: lab scenario commands\n"
+        "\n[dim]New to this? lab map shows what talks to what, "
+        "lab guide says where to look first.\n"
+        "Every command you can use: lab scenario commands\n"
         f"Stuck? lab scenario hint ({_hint_price(sc)}). "
         "Done? lab scenario submit.[/dim]"
     )
@@ -495,6 +555,11 @@ def _hint_price(sc: scenarios.Scenario) -> str:
 
 
 CHEAT_SHEET = """\
+[bold]0. Lost? Not sure where to look?[/bold]
+  lab map                      the node: BMC vs host, and which wires go where
+  lab map PART                 one part: who sees it, how to check it
+  lab guide                    symptoms, and whether to start at the BMC or the host
+
 [bold]1. Your normal terminal: the ticket[/bold]
   lab scenario status          show the ticket again
   lab scenario hint            next hint
@@ -553,7 +618,7 @@ CHEAT_SHEET = """\
   POST with -X POST -H 'Content-Type: application/json' -d '{...}'
   Counts the same as the ipmitool / lspci reads. More in docs/REDFISH.md
 
-Full reference: docs/COMMANDS.md. Walkthrough: docs/TUTORIAL.md\
+Full reference: docs/COMMANDS.md. Walkthrough: docs/TUTORIAL.md. Basics: docs/HOW_IT_WORKS.md\
 """
 
 

@@ -14,6 +14,13 @@ use on every ticket:
 5. check that it's actually fixed
 6. submit
 
+## Before you start
+
+If "BMC" doesn't mean much to you yet, read
+[HOW_IT_WORKS.md](HOW_IT_WORKS.md) first, or at least run `lab map` and look
+at the picture. Every step below makes more sense once you know the box has
+two computers in it and which one can see what.
+
 ## Where you type things
 
 There are three places, and it matters which one you're in.
