@@ -54,6 +54,8 @@ THRESH_NAMES = [
 
 def entity_id(entity: str | None) -> str:
     e = entity or ""
+    if e.endswith("_MEM"):  # CPU0_MEM: the memory on CPU0's module
+        return f"32.{int(e[3]) + 1}"
     if e.startswith("CPU"):
         return f"3.{int(e[3:]) + 1}"
     if e.startswith("PSU"):
@@ -62,8 +64,6 @@ def entity_id(entity: str | None) -> str:
         return f"11.{e[4:]}"
     if e.startswith("RISER"):
         return f"16.{e[5:]}"
-    if e.startswith("DIMM_"):
-        return f"32.{ord(e[5]) - ord('A') + 1}"
     if e == "COOLING":
         return "30.1"
     return "7.1"
@@ -126,7 +126,7 @@ def discrete_sensors(view: View) -> list[Discrete]:
         if cpu.id in view.throttling:
             state += ", Throttled"
         out.append(Discrete(f"{cpu.id} Status", 0x90 + i, f"3.{i + 1}", "Processor", state, "ok"))
-    bad = [d.slot for d in n.system.dimms if d.status.value != "OK"]
+    bad = [d.loc for d in n.system.memory if d.status.value != "OK"]
     out.append(
         Discrete(
             "Memory Status",

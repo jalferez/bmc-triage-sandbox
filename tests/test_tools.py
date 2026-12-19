@@ -35,7 +35,7 @@ def test_sdr_and_sensor(sh):
     code, out = sh("bmc", "ipmitool sdr elist full")
     assert code == 0
     assert "Inlet Temp       | 01h | ok  |   7.1 | 24 degrees C" in out
-    assert len(out.strip().splitlines()) == 40
+    assert len(out.strip().splitlines()) == 42
     assert "RPM" not in out  # no fans on this node
     _, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P admin sensor")
     assert "Coolant Flow" in out and "L/min" in out
@@ -78,7 +78,7 @@ def test_mc_reset_from_bmc(sh, clk):
 
 
 def test_soft_off_ignored_when_os_down(sh, node_store):
-    inject(node_store, "dimm_training_failure", "DIMM_B2")
+    inject(node_store, "mem_training_failure", "CPU1_MEM1")
     sh("bmc", "ipmitool chassis power reset")
     _, out = sh("bmc", "ipmitool chassis power soft")
     assert "Soft" in out
@@ -93,7 +93,7 @@ def test_i2cdetect_and_i2cget(sh, node_store):
     _, out = sh("bmc", "i2cdetect -y 3")
     assert "40: -- -- -- -- -- -- -- -- UU UU" in out
     _, out = sh("host", "i2cdetect -y 0")
-    assert "50: 50 51 52 53 54 55 56 57" in out
+    assert "50: -- -- -- -- -- -- -- --" in out  # soldered memory, no SPD EEPROMs
     code, out = sh("host", "i2cdetect -y 3")
     assert code == 1 and "No such file" in out
     _, out = sh("bmc", "i2cget -y 3 0x48 0x00")
@@ -214,11 +214,11 @@ def test_host_console_post_and_kernel(console, node_store):
 
 
 def test_host_console_stalled(console, sh, node_store, clk):
-    inject(node_store, "dimm_training_failure", "DIMM_B2")
+    inject(node_store, "mem_training_failure", "CPU1_MEM1")
     sh("bmc", "ipmitool chassis power cycle")
     clk.advance(60)
     out = console("host")
-    assert "DIMM_B2  32GB 4800 MT/s ....... FAILED" in out
+    assert "CPU1_MEM1 32GB 6400 MT/s ....... FAILED" in out
     assert "System halted" in out and "login" not in out
 
 

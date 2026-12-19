@@ -540,15 +540,15 @@ def edac_util(env: Env, args: list[str]) -> int:
         if not s.view.host_up:
             raise Usage("edac-util: host is not running")
         counts = dict(s.view.ecc)
-        dimms = [d.slot for d in s.node.system.dimms if d.present]
+        locs = [d.loc for d in s.node.system.memory if d.present]
     lines = []
     for mc in (0, 1):
-        mine = [d for d in dimms if hwerrors.dimm_location(d)[0] == mc]
+        mine = [d for d in locs if hwerrors.mem_location(d)[0] == mc]
         if verbose:
             lines.append(f"mc{mc}: 0 Uncorrected Errors with no DIMM info")
             lines.append(f"mc{mc}: 0 Corrected Errors with no DIMM info")
-        for slot in sorted(mine, key=lambda x: hwerrors.dimm_location(x)[1]):
-            ch = hwerrors.dimm_location(slot)[1]
+        for slot in sorted(mine, key=lambda x: hwerrors.mem_location(x)[1]):
+            ch = hwerrors.mem_location(slot)[1]
             n = counts.get(slot, 0)
             if verbose:
                 lines.append(f"mc{mc}: csrow{ch}: 0 Uncorrected Errors")

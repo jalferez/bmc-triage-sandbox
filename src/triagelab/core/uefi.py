@@ -521,22 +521,22 @@ def smbios(node: NodeState) -> list[tuple[int, int, list[str]]]:
                 ],
             )
         )
-    for i, d in enumerate(s.dimms):
+    for i, d in enumerate(s.memory):
         bad = d.status.value != "OK"
         out.append(
             (
                 17,
                 0x0030 + i,
                 [
-                    f"DeviceLocator: {d.slot}",
-                    f"BankLocator: {'CPU0' if d.slot.startswith('DIMM_A') else 'CPU1'}",
+                    f"DeviceLocator: {d.loc}",
+                    f"BankLocator: {d.loc.split('_')[0]}",
                     f"Size: {'No Module Installed' if bad or not d.present else f'{d.size_gb} GB'}",
-                    "Form Factor: DIMM",
-                    "Memory Type: DDR5",
+                    "Form Factor: Die",
+                    "Memory Type: LPDDR5",
                     f"Speed: {d.speed_mts} MT/s",
                     "Manufacturer: Sandbox Memory",
                     f"SerialNumber: SBXD{i:04d}",
-                    f"PartNumber: SBX-{d.size_gb}G{d.speed_mts}R",
+                    f"PartNumber: SBX-LP5X-{d.size_gb}G",
                 ],
             )
         )

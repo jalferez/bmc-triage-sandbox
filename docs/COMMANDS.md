@@ -38,6 +38,7 @@ Run these from your normal terminal (with the venv active).
 | `lab console host` | Host serial console: BIOS/POST, kernel boot, login, host shell |
 | `lab power status` | Host power state |
 | `lab power on\|off\|force-off\|restart\|cycle` | Front-panel style power control (`off` = graceful) |
+| `lab power ac-cycle` | Pull both power cords, wait a minute, plug them back in. Everything goes dark, BMC included, and the board retrains memory on the next boot |
 | `lab bmc reset` | Reboot the BMC (host keeps running) |
 | `lab hw parts` | Every part, what's on it (card, chips and their I2C addresses), and whether it hot-swaps |
 | `lab hw reseat <part>` | Pull a part and push it back in |
@@ -80,8 +81,9 @@ During a scenario they ask first and cost 25 points):
 | `lab debug log sel\|dmesg\|event\|journal [-n N]` | Print a log |
 | `lab debug state [subsystem]` | Raw node state as JSON |
 
-Parts for `lab hw`: `SLOT1`-`SLOT3`, `DIMM_A1`-`DIMM_B4`, `PSU1`-`PSU2`
-(hot-swap), `FRONT_IO_BOARD`, `RISER1`, and the liquid cooling parts:
+Parts for `lab hw`: `SLOT1`-`SLOT3`, `CPU0_MODULE` / `CPU1_MODULE` (a CPU
+and its soldered memory, replaced as one part), `PSU1`-`PSU2` (hot-swap),
+`FRONT_IO_BOARD`, `RISER1`, and the liquid cooling parts:
 `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`, `LEAK_HARNESS`,
 and `CMOS_BATTERY` (the coin cell that keeps BIOS settings and the clock).
 Anything that isn't hot-swap is refused while the host is on, and the attempt
@@ -142,7 +144,7 @@ tools the BMC doesn't have (`lspci`, `dmesg`, `dmidecode`, ...) say
 | `dmesg -l err,warn` / `--level=err,warn` | Filter by level |
 | `dmesg -C` / `-c` | Clear / read and clear |
 | `ipmitool ...` | In-band (KCS) to the BMC. Same commands as on the BMC except `sol activate` |
-| `i2cdetect -y 0`, `i2cdump -y 0 0x50` | Host SMBus with the DIMM SPD EEPROMs (0x50-0x57) |
+| `i2cdetect -y 0` | Host SMBus. Empty on this node: soldered memory has no SPD EEPROMs |
 | `curl -k -u admin:admin https://192.0.2.10/redfish/v1/...` | Redfish on the BMC, over the network from the host. See [REDFISH.md](REDFISH.md) |
 | `efibootmgr [-v]` | UEFI boot entries, BootOrder, BootNext, BootCurrent |
 | `efibootmgr -n 0004` | Set BootNext (boot that entry once, here the UEFI shell) |
@@ -155,8 +157,8 @@ tools the BMC doesn't have (`lspci`, `dmesg`, `dmidecode`, ...) say
 | `nvme list` | NVMe drives the kernel can see: serial, model, size, firmware |
 | `nvme smart-log /dev/nvme0` | Drive health: temperature, spare, wear, media errors, unsafe shutdowns |
 | `nvme error-log /dev/nvme0` | Controller error log |
-| `edac-util` | Memory: corrected/uncorrected ECC error counts per DIMM, since this boot. Prints only the ones with errors |
-| `edac-util -v` | Every DIMM, including the ones at zero |
+| `edac-util` | Memory: corrected/uncorrected ECC error counts per location (`CPU0_MEM0` ...), since this boot. Prints only the ones with errors |
+| `edac-util -v` | Every location, including the ones at zero |
 | `edac-util -s` | Are the EDAC drivers loaded |
 | `systemctl reboot --firmware-setup` | Reboot and stop in Setup |
 | `reboot` / `shutdown -r now` | Restart (session drops) |
@@ -222,7 +224,7 @@ and the address has to match the BMC's current IP.
 | `sensor thresh "<name>" lower <lnr> <lcr> <lnc>` | Change all lower thresholds |
 
 Status column: `ok`, `nc` (non-critical), `cr` (critical), `nr`
-(non-recoverable), `na`/`ns` (no reading). Host-powered sensors (CPU, DIMMs,
+(non-recoverable), `na`/`ns` (no reading). Host-powered sensors (CPU, memory,
 cards, board voltages) read `ns` while the host is off. Standby sensors
 (inlet, outlet, PSU, the coolant loop, VBAT, P3V3 STBY) keep reading.
 
@@ -247,14 +249,13 @@ shows flow, pressures, the six leak sensors and the overall Cooling Status.
 Clearing the SEL before you've read it destroys evidence. Graded scenarios
 will notice.
 
-### fru / spd
+### fru
 
 | Command | Notes |
 |---|---|
 | `fru` / `fru print [id]` / `fru list` | Decoded from the EEPROM bytes (IDs 0-4) |
 | `fru read <id> <file>` | Save the raw 256-byte EEPROM image |
 | `fru edit <id> field <c\|b\|p> <index> <text>` | Change a field. Sections: `c` chassis (0 part, 1 serial), `b` board (0 mfg, 1 product, 2 serial, 3 part), `p` product (0 mfg, 1 name, 2 part, 3 version, 4 serial, 5 asset tag) |
-| `spd <bus> <8-bit addr>` | Decode a DIMM's SPD, e.g. `spd 0 0xa0` (DIMM_A1) |
 
 ### lan / user / channel / session
 
@@ -368,11 +369,10 @@ A chip that doesn't answer gives `Error: Read failed` (or `XX` in i2cdump).
 | `SBX-VMON12` (voltage monitor) | `0x02` P12V, `0x03` P5V, `0x04` P3V3, `0x05` P3V3 STBY, `0x06` P1V8, `0x07` P1V05, `0x08`/`0x09` CPU0/1 VDDQ, `0x0a` VBAT, each volts × 20 |
 | `SBX-CLM` (coolant loop monitor) | `0x10` flow in L/min × 10, `0x11` pressure in (kPa), `0x12` pressure out (kPa), `0x13` coolant in temp, `0x14` coolant out temp |
 | `SBX-LEAK6` (leak detection) | `0x00` wet mask (bit per channel), `0x01` open-cable mask, `0x02` channel count, `0x03` enabled mask, `0x04` response (1 = power off), `0x10`-`0x15` sense level per channel: `0xf0` dry, `0x12` wet, `0xff` open |
-| `SBX-PS1200-PMBUS` (PSU) | PMBus: `0x20` VOUT_MODE, `0x79` STATUS_WORD, `0x88` READ_VIN, `0x89` READ_IIN, `0x8b` READ_VOUT, `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT, `0x97` READ_PIN, `0x98` PMBUS_REVISION. LINEAR11 words except VOUT (LINEAR16, exponent from VOUT_MODE) |
+| `SBX-PS1200-PMBUS` (PSU) | PMBus: `0x20` VOUT_MODE, `0x79` STATUS_WORD, `0x7a` STATUS_VOUT, `0x88` READ_VIN, `0x89` READ_IIN, `0x8b` READ_VOUT (PSU Vout), `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT, `0x97` READ_PIN, `0x98` PMBUS_REVISION. LINEAR11 words except VOUT (LINEAR16, exponent from VOUT_MODE) |
 | `SBX-VR12-PMBUS` (CPU regulator) | PMBus: `0x20` VOUT_MODE (`0x17` = 2^-9), `0x8b` READ_VOUT, `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT |
 | `SBX-RTC` | BCD: `0x00` sec, `0x01` min, `0x02` hour, `0x03` weekday, `0x04` day, `0x05` month, `0x06` year |
 | `SBX-EE256` (FRU EEPROM) | IPMI FRU format: common header, chassis/board/product areas. Read only |
-| `SBX-SPD5` (DIMM SPD) | Simplified: `0x02` type (0x12 = DDR5), `0x03` module type, `0x04` size/8 GB, `0x05` speed/100, `0x40` mfg code, `0x80` part number, `0xa0` serial |
 
 Decoding a PMBus LINEAR11 word: the top 5 bits are a signed exponent, the low 11
 bits a signed mantissa, value = mantissa × 2^exponent. Example: `0xf398` →
@@ -407,11 +407,11 @@ exponent `-2`, mantissa `920` → 230 V.
 
 | Bus | Address | What it is |
 |---|---|---|
-| 0 | 0x50-0x57 | SPD EEPROMs for DIMM_A1 ... DIMM_B4 |
+| 0 | none | Nothing: the LPDDR5X is soldered, so there are no SPD EEPROMs |
 
 ### Sensors
 
-40 analog sensors. Normal readings below are for a healthy node with the host on.
+42 analog sensors. Normal readings below are for a healthy node with the host on.
 
 | Name | Number | Source | Normal |
 |---|---|---|---|
@@ -419,7 +419,7 @@ exponent `-2`, mantissa `920` → 230 V.
 | CPU0 Temp / CPU1 Temp | 0x03 / 0x04 | CPU | 48 / 46 °C |
 | Riser1 Temp | 0x05 | i2c-2 0x4a | 38 °C |
 | CPU0 VR Temp / CPU1 VR Temp | 0x06 / 0x07 | i2c-4 0x60 / 0x61 | 44 / 43 °C |
-| DIMM A Temp / DIMM B Temp | 0x08 / 0x09 | DIMM thermal sensors | 38 / 37 °C |
+| CPU0 Mem Temp / CPU1 Mem Temp | 0x08 / 0x09 | memory thermal sensors | 38 / 37 °C |
 | Chipset Temp | 0x0a | board | 44 °C |
 | NVMe0 Temp / NIC Temp / RAID Temp | 0x0b-0x0d | the cards in SLOT1-3 | 39 / 52 / 55 °C |
 | Coolant In Temp / Coolant Out Temp | 0x0e / 0x0f | i2c-5 0x3a | 32 / 41 °C |
@@ -434,6 +434,7 @@ exponent `-2`, mantissa `920` → 230 V.
 | PSU2 Vin / PSU2 Pin | 0x52 / 0x53 | i2c-1 0x59 | 231 V / ~208 W |
 | PSU1 Iout / PSU2 Iout | 0x54 / 0x55 | PMBus | ~16.5 A |
 | PSU1 Temp / PSU2 Temp | 0x56 / 0x57 | PMBus | 34 / 35 °C |
+| PSU1 Vout / PSU2 Vout | 0x5b / 0x5c | PMBus READ_VOUT | 12.05 V |
 | CPU0 Power / CPU1 Power | 0x58 / 0x59 | CPU | 145 / 138 W |
 | Total Power | 0x5a | PSU1 Pin + PSU2 Pin | ~420 W |
 
@@ -457,7 +458,7 @@ that to log only in Setup (Server Mgmt).
 | Part | What it is | Hot-swap |
 |---|---|---|
 | `CPU0_PLATE`, `CPU1_PLATE` | CPU cold plates | no |
-| `VR_PLATE` | Cold plate over the VRs and DIMMs | no |
+| `VR_PLATE` | Cold plate over the VRs and memory | no |
 | `MANIFOLD` | Coolant manifold (the loop monitor sits on it) | no |
 | `REAR_QD` | Rear quick disconnects to the rack loop | no |
 | `LEAK_HARNESS` | Cable harness for the leak sensors | no |
@@ -489,13 +490,13 @@ See [post-codes.md](post-codes.md).
 | `coolant_leak` | `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD` | The leak sensor under that part goes wet, the SEL and `sbx-leakd` log it, the BMC cuts host power after 20 s, then the drip tray sensor trips too. Power on is blocked while it's wet. Fix: replace the leaking part |
 | `leak_sensor_fault` | where a leak sensor sits: `CPU0_PLATE` ... `TRAY` | `-p mode=short` (default): false leak alarm while flow, pressure and the drip tray all look fine. `-p mode=open`: "Sensor Failure (cable open)". Fix: reseat or replace `LEAK_HARNESS` |
 | `psu_ac_lost` | `PSU1`, `PSU2` | PSU input gone (cord or feed): SEL "Power Supply AC lost" and "Redundancy Lost", Vin 0 V, PMBus STATUS_WORD 0x2848, the other PSU carries the whole load. Host stays up. Fix: reseat the PSU (hot-swap) |
-| `dimm_ecc_errors` | `DIMM_A1`-`DIMM_B4` | Correctable ECC errors: EDAC lines in dmesg, `edac-util` counts, SEL "Correctable ECC" until "logging limit reached". `-p rate_per_min=N`. With `-p escalate_after_s=N` an uncorrectable error later crashes the host (MCE panic, SEL Uncorrectable ECC, OS Critical Stop, watchdog hard reset, BERT record on the next boot). Fix: replace |
+| `mem_ecc_errors` | `CPU0_MEM0`-`CPU1_MEM3` | Correctable ECC errors: EDAC lines in dmesg, `edac-util` counts, SEL "Correctable ECC" until "logging limit reached". `-p rate_per_min=N`. With `-p escalate_after_s=N` an uncorrectable error later crashes the host (MCE panic, SEL Uncorrectable ECC, OS Critical Stop, watchdog hard reset, BERT record on the next boot). Fix: replace that CPU's module (host off). An AC cycle doesn't help |
 | `nvme_drop` | `SLOT1` | `-p drop_after_s=N` (default 1800) after every boot the drive stops answering: nvme timeouts, CSTS=0xffffffff, disk gone, ext4 remounts read-only, `lspci` shows rev ff, root port link down. A reboot brings it back until next time. Fix: reseat or replace (host off) |
-| `dimm_training_failure` | `DIMM_A1`-`DIMM_B4` | Next boot halts at memory training (POST 0x2E), SEL memory event, host tools unavailable. Fix: reseat or replace (host off) |
+| `mem_training_failure` | `CPU0_MEM0`-`CPU1_MEM3` | Next boot halts at memory training (POST 0x2E), SEL memory event, host tools unavailable. Fix: `lab power ac-cycle` (retrains from scratch), or replace that CPU's module |
 | `sensor_stuck` | an I2C sensor id, e.g. `riser1_temp` (`lab debug state chassis` lists them) | The reading freezes at `-p value=N` (default: whatever it reads now), no jitter at all. With `-p chip_ok=true` the chip itself is fine and `i2cget` shows the real value, which points at the BMC, not the hardware. Fix: replace the part the chip is on (a firmware bug that causes this goes away with the update that fixes it) |
 | `pcie_fatal` | `SLOT1`-`SLOT3` | `-p crash_after_s=N` (default 1200) after every boot: AER fatal error in dmesg, SEL "Bus Fatal Error", OS stop, watchdog reset, BERT record on the next boot. `-p part=RISER1` puts the real fault on the riser, so swapping the card doesn't help. Fix: replace the slot's card, or `RISER1` (host off) |
 | `cmos_battery` | `CMOS_BATTERY` | VBAT reads low (`-p volts=2.31`). Nothing else until the box loses AC: then the BIOS loads defaults ("CMOS checksum error" in POST), the clock resets to 2025-01-01 and the boot order is lost. Fix: replace the battery, then put the settings back |
-| `psu_fan_fail` | `PSU1`, `PSU2` | PSU fan reads 0 RPM, PSU temp climbs (`rise_c`, `tau_s`), Predictive Failure, then the PSU shuts down at `trip_c`. The other PSU carries the load. Fix: replace the PSU (hot-swap) |
+| `psu_output_fail` | `PSU1`, `PSU2` | The PSU's 12 V output sags (`sag_v`, `tau_s`): Predictive Failure under `warn_v`, then the PSU shuts itself off at `trip_v` (PMBus STATUS_VOUT undervoltage). Vin stays normal, so it isn't the cord. The other PSU carries the load. Fix: replace the PSU (hot-swap) |
 
 Examples:
 
@@ -558,7 +559,7 @@ and Secure Boot decides what the shell is allowed to run.
 | `dh [handle] [-p protocol]` | Handles and protocols (`dh -p BlockIo`, `dh 4A`) |
 | `drivers`, `devices`, `connect -r` | Loaded drivers and what they manage |
 | `pci [bus dev func] [-i]` | PCI list, or one device with its link status |
-| `smbiosview [-t type]` | SMBIOS: 0 BIOS, 1 system, 2 board, 3 chassis, 4 CPU, 9 slots, 17 DIMMs, 38 IPMI |
+| `smbiosview [-t type]` | SMBIOS: 0 BIOS, 1 system, 2 board, 3 chassis, 4 CPU, 9 slots, 17 memory, 38 IPMI |
 | `memmap` | UEFI memory map |
 | `acpiview -l` | ACPI tables |
 | `dmpstore [name]` | UEFI variables in hex (`dmpstore BootOrder`) |
@@ -575,7 +576,7 @@ Programs on the disks:
 |---|---|
 | `fs0:\EFI\sandbox\shimx64.efi` (or `grubx64.efi`, `\EFI\BOOT\BOOTX64.EFI`) | Boots Linux |
 | `fs0:\EFI\sandbox\mmx64.efi` | Key manager, nothing to do |
-| `fs1:\diag\sbxdiag.efi` | Hardware check: DIMMs, PCIe links, coolant loop and leak sensors (asks the BMC), BMC. Not signed, so it needs Secure Boot off. Saves `fs1:\diag\results.txt` |
+| `fs1:\diag\sbxdiag.efi` | Hardware check: memory, PCIe links, coolant loop and leak sensors (asks the BMC), BMC. Not signed, so it needs Secure Boot off. Saves `fs1:\diag\results.txt` |
 | `fs1:\scripts\*.nsh` | Example scripts |
 
 ---

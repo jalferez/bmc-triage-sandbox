@@ -87,6 +87,7 @@ is [COMMANDS.md](COMMANDS.md).
 | `lab power force-off` | Hard off | Hold the power button |
 | `lab power restart` | Hard reset | Reset button |
 | `lab power cycle` | Off, then on | |
+| `lab power ac-cycle` | Both cords out for a minute, then back in. BMC goes down too | Full drain. Makes the board retrain memory |
 | `lab bmc reset` | Reboot the BMC, host keeps running | |
 | `lab hw parts` | Every part, what's on it (cards, chips with their I2C address), and whether it's hot-swap | Looking inside the chassis |
 | `lab hw reseat PART` | Pull it out, push it back in | Fixes a bad contact: bumped card, loose connector |
@@ -96,10 +97,14 @@ Only PSUs are hot-swap. For anything else, `lab power off` and check
 `lab power status` says Off before you reseat or replace it.
 
 The parts: `SLOT1` (NVMe), `SLOT2` (network card), `SLOT3` (RAID card),
-`DIMM_A1`-`DIMM_B4`, `PSU1`, `PSU2`, `FRONT_IO_BOARD`, `RISER1`, and the
+`CPU0_MODULE` / `CPU1_MODULE`, `PSU1`, `PSU2`, `FRONT_IO_BOARD`, `RISER1`, and the
 cooling parts `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`,
-`LEAK_HARNESS`, and `CMOS_BATTERY`. A PSU fan is part of the PSU, so it comes
-with a new PSU.
+`LEAK_HARNESS`, and `CMOS_BATTERY`.
+
+The memory is LPDDR5X soldered next to each CPU, like most GPU compute
+boards, so there's no DIMM to reseat. A memory problem is either a training
+glitch (`lab power ac-cycle` retrains it from scratch) or bad memory, and
+then the part is the whole `CPU0_MODULE` / `CPU1_MODULE`.
 
 ### Inside the BMC (`lab console bmc`, login `admin` / `admin`)
 
@@ -132,7 +137,7 @@ Type `exit` (or Ctrl+D) to leave.
 | `dmesg` / `dmesg --level=err,warn` | Kernel log: PCIe errors, driver problems |
 | `efibootmgr -v` | Boot entries and boot order |
 | `nvme list` / `nvme smart-log /dev/nvme0` | NVMe drives the kernel sees, and their health |
-| `edac-util` / `edac-util -v` | Memory error counts per DIMM since this boot |
+| `edac-util` / `edac-util -v` | Memory error counts per location (`CPU0_MEM2` ...) since this boot |
 | `lsblk` | Disks and partitions |
 | `ipmitool sel elist` | The BMC event log, from the host side |
 | `reboot`, `poweroff` | |
@@ -181,12 +186,12 @@ In the UEFI shell: `map`, `fs0:`, `ls`, `cp`, `bcfg boot dump -v`, `pci`,
 | `psu-redundancy` | easy | 5m | Yellow light, nothing's down |
 | `false-leak` | medium | 8m | Leak alarm, but the tray is dry |
 | `inlet-sensor` | medium | 8m | CPUs capped, nothing is hot |
-| `dimm-train` | medium | 8m | Stuck in POST after patching |
+| `mem-train` | medium | 8m | Stuck in POST after patching |
 | `ecc-reboot` | medium | 8m | Rebooted itself overnight |
 | `nvme-readonly` | medium | 8m | Read-only file system, again |
 | `cmos-battery` | medium | 8m | Didn't come back after the power work |
 | `bios-update-defaults` | medium | 8m | BIOS update, then a shell prompt |
-| `psu-fan` | medium | 8m | Redundancy lost, cord looks fine |
+| `psu-output` | medium | 8m | Redundancy lost, cord looks fine |
 | `bmc-vlan` | medium | 6m | BMC fell off the network |
 | `stuck-sensor` | medium | 8m | A temperature that never moves |
 | `no-boot` | hard | 10m | Host keeps landing in the UEFI shell |
@@ -339,7 +344,7 @@ events:                        # what happens, in time order (at = time after th
   # - at: 5h
   #   sel: {message: Chassis intrusion, sensor: Intrusion, severity: Warning}
   # - at: 5h
-  #   journal: {unit: sbx-fand, message: fan table reloaded}
+  #   journal: {unit: sbx-coold, message: coolant setpoint reloaded}
   # - at: 6h
   #   bmc_lan: {vlan_id: 42}     # ip_address, netmask, gateway, vlan_id, ip_source
 evidence: [pcie, dmesg]        # what they should look at before touching parts

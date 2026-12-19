@@ -33,8 +33,8 @@ def sel_sensor_number(node: NodeState, e: LogEntry) -> int:
         return _VIRTUAL_SENSORS[e.sensor]
     if e.sensor and e.sensor.endswith(" FW"):
         return 0xA8  # Version Change
-    if e.sensor and e.sensor.startswith("DIMM_"):
-        slots = [d.slot for d in node.system.dimms]
+    if e.sensor and "_MEM" in e.sensor:
+        slots = [d.loc for d in node.system.memory]
         return 0xB0 + (slots.index(e.sensor) if e.sensor in slots else 0)
     if e.sensor and e.sensor.startswith("PSU") and e.sensor[3:4].isdigit():
         return 0xC0 + int(e.sensor[3])

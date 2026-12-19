@@ -14,7 +14,6 @@ Encodings (documented in docs/COMMANDS.md):
   PMBus devices  standard command codes, LINEAR11 / LINEAR16 words
   SBX-RTC        BCD clock registers 0x00-0x06
   SBX-EE256      FRU EEPROM in IPMI FRU format (write protected)
-  SBX-SPD5       simplified DIMM SPD (write protected)
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from triagelab.core.models import I2cDevice, NodeState, SensorKind
 
 VOUT_MODE_EXP = -9  # LINEAR16 exponent reported in VOUT_MODE (0x20)
 
-PSU_FAN_SHUTDOWN_STATUS = 0x0C44  # FANS, POWER_GOOD#, OFF, TEMPERATURE
+PSU_VOUT_SHUTDOWN_STATUS = 0x8840  # VOUT, POWER_GOOD#, OFF
 _PMBUS_STATIC = {0x19: 0xB0, 0x98: 0x22}  # CAPABILITY, PMBUS_REVISION
 
 
@@ -75,21 +74,6 @@ def _sensor_at(view: View, bus: int, addr: int, reg: int) -> float | None:
     return None
 
 
-def _spd_bytes(view: View, role: str) -> bytes:
-    slot = role.removeprefix("spd_")
-    dimm = next((d for d in view.node.system.dimms if d.slot == slot), None)
-    data = bytearray(256)
-    if dimm is None:
-        return bytes(data)
-    data[0:6] = bytes([0x30, 0x10, 0x12, 0x01, dimm.size_gb // 8, dimm.speed_mts // 100])
-    data[0x40:0x42] = (0x5BD0).to_bytes(2, "little")  # module mfg code, fictional
-    part = f"SBX-{dimm.size_gb}G{dimm.speed_mts}R".ljust(20).encode()
-    data[0x80 : 0x80 + 20] = part
-    serial = f"SBXD{view.node.system.dimms.index(dimm):04d}".encode()
-    data[0xA0 : 0xA0 + len(serial)] = serial
-    return bytes(data)
-
-
 def _fru_for(view: View, bus: int, addr: int):
     return next((f for f in view.node.frus if (f.bus, f.addr) == (bus, addr)), None)
 
@@ -109,7 +93,8 @@ def _pmbus_words(view: View, bus: int, addr: int, dev: I2cDevice) -> dict[int, i
     else:
         vin = _sensor_at(view, bus, addr, 0x88) or 0.0
         pin = _sensor_at(view, bus, addr, 0x97) or 0.0
-        vout = 12.05 if host_on else 12.0
+        vout = _sensor_at(view, bus, addr, 0x8B)
+        vout = vout if vout is not None else (12.05 if host_on else 12.0)
         words[0x20] = VOUT_MODE_EXP & 0x1F
         words[0x88] = linear11(vin)
         iout = _sensor_at(view, bus, addr, 0x8C)
@@ -121,18 +106,14 @@ def _pmbus_words(view: View, bus: int, addr: int, dev: I2cDevice) -> dict[int, i
         words[0x96] = linear11(pin * 0.94)
         words[0x97] = linear11(pin)
     words[0x79] = 0x0000  # STATUS_WORD, all clear
-    temp = _sensor_at(view, bus, addr, 0x8D) or 0.0
     if dev.fru in view.psu_failed:
-        # fan fault, over temperature fault, output off, power not good
-        words[0x79] = PSU_FAN_SHUTDOWN_STATUS
-        words[0x81] = 0x80  # STATUS_FANS_1_2: fan 1 fault
-        words[0x7D] = 0x80  # STATUS_TEMPERATURE: OT fault
-        words[0x78] = 0x44  # STATUS_BYTE: OFF + TEMPERATURE
+        # output undervoltage fault, output off, power not good
+        words[0x79] = PSU_VOUT_SHUTDOWN_STATUS
+        words[0x7A] = 0x10  # STATUS_VOUT: VOUT_UV_FAULT
+        words[0x78] = 0x40  # STATUS_BYTE: OFF
     elif dev.fru in view.psu_warn:
-        words[0x79] = 0x0400 | (0x0004 if temp >= 65 else 0)  # FANS (+ TEMPERATURE)
-        words[0x81] = 0x80
-        words[0x7D] = 0x40 if temp >= 65 else 0x00  # OT warning
-        words[0x78] = 0x04 if temp >= 65 else 0x00
+        words[0x79] = 0x8000  # VOUT
+        words[0x7A] = 0x20  # STATUS_VOUT: VOUT_UV_WARNING
     elif dev.fru in view.psu_updating:
         words[0x79] = 0x0840  # POWER_GOOD# + OFF: output off while it flashes
         words[0x78] = 0x40
@@ -160,8 +141,6 @@ def read(view: View, bus: int, addr: int, reg: int, word: bool = False) -> int:
         f = _fru_for(view, bus, addr)
         img = frufmt.encode(f) if f else b"\xff" * 256
         return _from_image(img, reg, word)
-    if m == "SBX-SPD5":
-        return _from_image(_spd_bytes(view, dev.role), reg, word)
 
     if m == "SBX-RTC":
         t = view.now
@@ -228,7 +207,7 @@ def write(node: NodeState, view: View, bus: int, addr: int, reg: int, value: int
     dev = find_device(node, bus, addr)
     if dev is None or (bus, addr) in view.dead_i2c:
         raise I2cError("NAK")
-    if dev.model in ("SBX-EE256", "SBX-SPD5"):
+    if dev.model == "SBX-EE256":
         raise I2cError("write protected")
     dev.registers[reg & 0xFF] = value & 0xFF
 

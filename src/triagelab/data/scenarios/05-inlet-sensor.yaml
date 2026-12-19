@@ -19,7 +19,7 @@ root_cause:
   choices:
     - the CPUs are overheating and throttling
     - the inlet temperature sensor stopped responding, the BMC went into failsafe and capped CPU power
-    - a DIMM failed and the memory runs slower
+    - a memory channel failed and the memory runs slower
     - the PSUs are limiting power
   answer: 2
 hints:

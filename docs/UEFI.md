@@ -204,7 +204,7 @@ Command Error Status: Access Denied
 With Secure Boot on, the firmware only starts EFI programs signed by a key in
 its `db`. The OS loader is signed, the diagnostics tool on the stick isn't.
 Go to Setup > Security, turn Secure Boot off, Save & Exit, get back to the
-shell and run it again. It checks the DIMMs, the PCIe links, the coolant loop
+shell and run it again. It checks the memory, the PCIe links, the coolant loop
 (it asks the BMC over KCS) and writes `fs1:\diag\results.txt`.
 
 Turn Secure Boot back on when you're done. Leaving it off on a real fleet is

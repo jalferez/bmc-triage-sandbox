@@ -195,7 +195,7 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], str]:
     assert s.power_on_at is not None
     final = derive(node, s.power_on_at + timedelta(seconds=FW_STOP_S - 1))
     stalled = final.post_stalled
-    bad_dimms = {f.target for f in node.active_faults("dimm_training_failure")}
+    bad_mem = {f.target for f in node.active_faults("mem_training_failure")}
 
     out: list[Line] = [
         (0.2, ""),
@@ -212,12 +212,12 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], str]:
     out.append((4.0, ""))
     out.append((4.0, "Memory training..."))
     t = 4.5
-    for d in s.dimms:
+    for d in s.memory:
         t += 0.8
-        if stalled and d.slot in bad_dimms:
-            out.append((t, f"  {d.slot:<8} {d.size_gb}GB {d.speed_mts} MT/s ....... FAILED"))
+        if stalled and d.loc in bad_mem:
+            out.append((t, f"  {d.loc:<9} {d.size_gb}GB {d.speed_mts} MT/s ....... FAILED"))
         else:
-            out.append((t, f"  {d.slot:<8} {d.size_gb}GB {d.speed_mts} MT/s ....... OK"))
+            out.append((t, f"  {d.loc:<9} {d.size_gb}GB {d.speed_mts} MT/s ....... OK"))
     if stalled:
         out += [
             (t + 1.0, ""),
@@ -226,7 +226,7 @@ def host_boot_lines(node: NodeState) -> tuple[list[Line], str]:
         ]
         return out, "stalled"
 
-    total = sum(d.size_gb for d in s.dimms if d.present)
+    total = sum(d.size_gb for d in s.memory if d.present)
     out.append((11.5, f"Total memory: {total} GB"))
     out.append((12.0, ""))
     out.append((12.0, "PCIe devices:"))

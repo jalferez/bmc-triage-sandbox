@@ -68,8 +68,8 @@ FLOW_EFFECTS: dict[str, dict] = {
             "cpu1_temp": 0.97,
             "cpu0_vr_temp": 0.6,
             "cpu1_vr_temp": 0.58,
-            "dimm_a_temp": 0.5,
-            "dimm_b_temp": 0.48,
+            "cpu0_mem_temp": 0.5,
+            "cpu1_mem_temp": 0.48,
             "outlet_temp": 0.15,
         },
     },
@@ -95,8 +95,8 @@ FLOW_EFFECTS: dict[str, dict] = {
         "share": {
             "cpu0_vr_temp": 1.0,
             "cpu1_vr_temp": 0.95,
-            "dimm_a_temp": 0.75,
-            "dimm_b_temp": 0.7,
+            "cpu0_mem_temp": 0.75,
+            "cpu1_mem_temp": 0.7,
         },
     },
 }
@@ -136,12 +136,14 @@ class View:
     throttling: set[str] = field(default_factory=set)
     leaks: dict[str, str] = field(default_factory=dict)  # leak sensor -> dry/wet/open/fail/ns
     fw_stop: str | None = None  # where the host firmware is waiting, if anywhere
-    ecc: dict[str, int] = field(default_factory=dict)  # DIMM slot -> corrected errors this boot
+    ecc: dict[str, int] = field(
+        default_factory=dict
+    )  # memory location -> corrected errors this boot
     nvme_dropped: set[str] = field(default_factory=set)  # slots whose drive fell off the bus
     psu_lost: set[str] = field(default_factory=set)  # PSUs with no AC input
     psu_off: set[str] = field(default_factory=set)  # PSUs not giving power, for any reason
     psu_failed: set[str] = field(default_factory=set)  # shut down on a fault (AC is fine)
-    psu_warn: set[str] = field(default_factory=set)  # running, but with a fan fault
+    psu_warn: set[str] = field(default_factory=set)  # running, output sagging
     psu_updating: set[str] = field(default_factory=set)  # flashing firmware, output off
     # what the chip really holds, where the BMC shows something else (firmware bug)
     raw: dict[str, float] = field(default_factory=dict)
@@ -190,11 +192,11 @@ def _boot_state(node: NodeState, now: datetime) -> tuple[BootProgress, int, bool
     for start, st, c in BOOT_STAGES:
         if elapsed >= start:
             stage, code = st, c
-    # a bad DIMM only matters for boots that started after it went bad
-    bad_dimm = any(
-        f.injected_at <= s.power_on_at for f in node.active_faults("dimm_training_failure")
+    # bad memory only matters for boots that started after it went bad
+    bad_mem = any(
+        f.injected_at <= s.power_on_at for f in node.active_faults("mem_training_failure")
     )
-    if bad_dimm and stage_at_least(stage, BootProgress.PCI_RESOURCE_CONFIG):
+    if bad_mem and stage_at_least(stage, BootProgress.PCI_RESOURCE_CONFIG):
         return BootProgress.MEMORY_INIT, POST_CODE_MEM_TRAINING_FAIL, True
     if s.fw_stop and elapsed >= FW_STOP_S:
         code = POST_CODE_NO_BOOT if s.fw_stop == "noboot" else POST_CODE_FW_WAIT
@@ -245,31 +247,28 @@ def _leaks(node: NodeState, now: datetime, bmc_up: bool, dead: set) -> dict[str,
     return out
 
 
-def _psu_fans(node: NodeState, now: datetime) -> tuple[set[str], set[str], dict[str, float]]:
-    """PSUs with a dead fan: (shut down, still running hot, temperature rise)."""
-    failed, warn, heat = set(), set(), {}
-    for f in node.active_faults("psu_fan_fail"):
-        sensor = next((x for x in node.chassis.sensors if x.id == f"{f.target.lower()}_temp"), None)
-        if sensor is None:
-            continue
-        rise, tau, trip = (float(f.params[k]) for k in ("rise_c", "tau_s", "trip_c"))
-        need = trip - sensor.base
+def _psu_output(node: NodeState, now: datetime) -> tuple[set[str], set[str], dict[str, float]]:
+    """PSUs with a failing output stage: (shut down, warning, output voltage)."""
+    failed, warn, vout = set(), set(), {}
+    for f in node.active_faults("psu_output_fail"):
+        sag, tau = float(f.params["sag_v"]), float(f.params["tau_s"])
         t = max(0.0, (now - f.injected_at).total_seconds())
-        t_trip = -tau * math.log(1 - need / rise) if rise > need > 0 else math.inf
-        if t >= t_trip:
+        v = PSU_VOUT - sag * (1 - math.exp(-t / tau))
+        if v <= float(f.params["trip_v"]):
             failed.add(f.target)
-            heat[f.target] = need * math.exp(-(t - t_trip) / 300.0)  # off, cooling down
+            vout[f.target] = 0.0
         else:
-            warn.add(f.target)
-            heat[f.target] = rise * (1 - math.exp(-t / tau))
-    return failed, warn, heat
+            if v < float(f.params["warn_v"]):
+                warn.add(f.target)
+            vout[f.target] = v
+    return failed, warn, vout
 
 
 def derive(node: NodeState, now: datetime) -> View:
-    # only DIMM status, a couple of system fields and the PCIe devices get
+    # only memory status, a couple of system fields and the PCIe devices get
     # changed below, so only those are copied. Everything else in v is shared
     # with node: treat view.node as read-only.
-    system = node.system.model_copy(update={"dimms": [d.model_copy() for d in node.system.dimms]})
+    system = node.system.model_copy(update={"memory": [d.model_copy() for d in node.system.memory]})
     devices = [
         d.model_copy(
             update={"link": d.link.model_copy() if d.link else None, "aer": d.aer.model_copy()}
@@ -287,10 +286,10 @@ def derive(node: NodeState, now: datetime) -> View:
     host_up = host_on and boot is BootProgress.OS_RUNNING
     pcie_trained = host_on and stage_at_least(boot, BootProgress.PCI_RESOURCE_CONFIG)
 
-    # DIMMs
-    for f in node.active_faults("dimm_training_failure"):
-        for d in s.dimms:
-            if d.slot == f.target:
+    # memory
+    for f in node.active_faults("mem_training_failure"):
+        for d in s.memory:
+            if d.loc == f.target:
                 d.status = Health.CRITICAL
 
     # PCIe links
@@ -322,7 +321,7 @@ def derive(node: NodeState, now: datetime) -> View:
     # memory errors: EDAC counters start from zero every boot
     ecc: dict[str, int] = {}
     if host_up and s.host_boot_at is not None:
-        for f in node.active_faults("dimm_ecc_errors"):
+        for f in node.active_faults("mem_ecc_errors"):
             since = max(f.injected_at, s.host_boot_at)
             mins = (now - since).total_seconds() / 60
             if mins > 0:
@@ -351,7 +350,7 @@ def derive(node: NodeState, now: datetime) -> View:
         if p.id in psu_lost:
             p.ac_present = False
     psu_updating = firmware.psu_updating(node, now)
-    psu_failed, psu_warn, psu_heat = _psu_fans(node, now)
+    psu_failed, psu_warn, psu_vout = _psu_output(node, now)
     psu_off = psu_lost | psu_updating | psu_failed
 
     # I2C
@@ -417,8 +416,7 @@ def derive(node: NodeState, now: datetime) -> View:
             _set(f"{psu}_pin", 0.0)
             _set(f"{psu}_iout", 0.0)
             _set(f"{psu}_temp", base[f"{psu}_temp"] - (3 if pid in psu_updating else 9))
-            if pid in psu_heat:
-                _set(f"{psu}_temp", base[f"{psu}_temp"] + psu_heat[pid])
+            _set(f"{psu}_vout", 0.0)
             continue
         pin = total / len(working)
         _set(f"{psu}_pin", pin)
@@ -427,8 +425,8 @@ def derive(node: NodeState, now: datetime) -> View:
             _set(f"{psu}_temp", base[f"{psu}_temp"] - 6)
         elif len(working) < len(names):
             _set(f"{psu}_temp", base[f"{psu}_temp"] + 5)
-        if pid in psu_heat:
-            _set(f"{psu}_temp", base[f"{psu}_temp"] + psu_heat[pid])
+        idle = 0.0 if host_on else -0.05
+        _set(f"{psu}_vout", psu_vout.get(pid, PSU_VOUT) + idle)
     for f in node.active_faults("cmos_battery"):
         _set("vbat", float(f.params["volts"]))
     # stuck sensors: same number every time, no noise

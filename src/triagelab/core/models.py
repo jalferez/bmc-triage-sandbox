@@ -135,8 +135,8 @@ class Cpu(_Model):
     status: Health = Health.OK
 
 
-class Dimm(_Model):
-    slot: str
+class MemoryChip(_Model):
+    loc: str  # CPU0_MEM2: soldered package 2 on CPU0's module
     size_gb: int
     speed_mts: int
     present: bool = True
@@ -175,7 +175,7 @@ class System(_Model):
     rtc_lost: bool = False  # the clock went back to its reset value (dead CMOS battery)
     firmware: Firmware = Field(default_factory=Firmware)
     cpus: list[Cpu]
-    dimms: list[Dimm]
+    memory: list[MemoryChip]
 
 
 # manager
@@ -265,7 +265,7 @@ class Sensor(_Model):
     unit: str
     base: float  # normal reading
     thresholds: Thresholds = Field(default_factory=Thresholds)
-    entity: str | None = None  # CPU0, PSU1, DIMM_A, SLOT2, COOLING...
+    entity: str | None = None  # CPU0, PSU1, CPU0_MEM, SLOT2, COOLING...
     source: I2cSource | None = None
     standby: bool = False  # still reads with the host off
 
@@ -477,7 +477,7 @@ class SimState(_Model):
     ecc_sel: dict[str, int] = Field(default_factory=dict)
     ecc_mce_at: datetime | None = None
     ue_done: list[str] = Field(default_factory=list)  # fault ids that escalated to a crash
-    bert_pending: list[str] = Field(default_factory=list)  # DIMM slots to report next boot
+    bert_pending: list[str] = Field(default_factory=list)  # memory locations to report next boot
     nvme_dropped_boot: datetime | None = None  # boot in which the drop was logged
     psu_fail: dict[str, str] = Field(default_factory=dict)  # PSU id -> ok/warn/failed, logged
     fatal_boot: dict[str, datetime] = Field(default_factory=dict)  # fault id -> boot it crashed

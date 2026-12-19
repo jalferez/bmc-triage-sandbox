@@ -6,8 +6,8 @@ These codes are made up for this project. The BMC shows the current one in
 | Code | Stage | Notes |
 |------|-------|-------|
 | 0x10 | CPU init | first ~4 s after power on |
-| 0x2A | Memory init | DIMM detection and training |
-| 0x2E | Memory training failed | POST stops here, check the SEL for which DIMM |
+| 0x2A | Memory init | Memory detection and training |
+| 0x2E | Memory training failed | POST stops here, check the SEL for which memory location |
 | 0x3C | PCIe enumeration | links train, devices get resources |
 | 0x5F | Handing off to the OS | kernel starts, dmesg begins |
 | 0x7A | Waiting in firmware | sitting in Setup, the Boot Manager or the UEFI shell |

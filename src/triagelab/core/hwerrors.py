@@ -18,15 +18,19 @@ NVME_BYTES = 3_840_755_982_336
 # memory
 
 
-def dimm_location(slot: str) -> tuple[int, int]:
-    """DIMM_B3 -> (socket 1, channel 2). Letter = CPU, number = channel + 1."""
-    name = slot.removeprefix("DIMM_")
-    return ord(name[0]) - ord("A"), int(name[1:]) - 1
+def mem_location(loc: str) -> tuple[int, int]:
+    """CPU1_MEM2 -> (socket 1, channel 2)."""
+    cpu, mem = loc.split("_")
+    return int(cpu.removeprefix("CPU")), int(mem.removeprefix("MEM"))
 
 
-def edac_label(slot: str) -> str:
-    sock, ch = dimm_location(slot)
-    return f"CPU_SrcID#{sock}_MC#0_Chan#{ch}_DIMM#0"
+def module_of(loc: str) -> str:
+    """The part you'd actually replace: the CPU's compute module, memory included."""
+    return f"CPU{mem_location(loc)[0]}_MODULE"
+
+
+def edac_label(loc: str) -> str:
+    return loc  # the firmware's SMBIOS locator, which ghes_edac reports as is
 
 
 def _rng(*parts: object) -> random.Random:
@@ -35,18 +39,17 @@ def _rng(*parts: object) -> random.Random:
 
 def ce_line(slot: str, count: int, seq: int) -> str:
     """One EDAC corrected error report (the kernel batches them, hence the count)."""
-    sock, ch = dimm_location(slot)
+    sock, ch = mem_location(slot)
     r = _rng(slot, seq)
     page = 0x1D3C000 + r.randrange(0x4000)
     off = r.randrange(0x40) * 0x40
-    row, col, bank = r.randrange(0x10000), r.randrange(0x400) * 8, r.randrange(4)
+    row, col, bank = r.randrange(0x10000), r.randrange(0x400) * 8, r.randrange(16)
     return (
-        f"EDAC MC{sock}: {count} CE memory read error on {edac_label(slot)} "
-        f"(channel:{ch} slot:0 page:{page:#x} offset:{off:#x} grain:32 syndrome:0x0 - "
-        f"err_code:0x0000:0x009f SystemAddress:{(page << 12) + off:#x} "
-        f"ProcessorSocketId:{sock:#x} MemoryControllerId:0x0 ChannelId:{ch:#x} "
-        f"PhysicalRankId:0x0 DimmSlotId:0x0 Row:{row:#x} Column:{col:#x} Bank:{bank:#x} "
-        f"BankGroup:0x1 ChipSelect:0x0 ChipId:0x0)"
+        f"EDAC MC{sock}: {count} CE {edac_label(slot)} on {edac_label(slot)} "
+        f"(node:{sock} card:0 module:{ch} rank:0 bank:{bank} row:{row} col:{col} "
+        f"page:{page:#x} offset:{off:#x} grain:64 syndrome:0x0 - APEI location: "
+        f"node:{sock} card:0 module:{ch} rank:0 bank:{bank} row:{row} col:{col} "
+        f"status(0x0000000000000400): Storage error in DRAM memory)"
     )
 
 
@@ -59,7 +62,7 @@ def _addr(slot: str) -> int:
 
 def panic_lines(slot: str, epoch: int) -> list[tuple[str, str]]:
     """A fatal uncorrected memory error: what's on the console as the kernel dies."""
-    sock, _ = dimm_location(slot)
+    sock, _ = mem_location(slot)
     cpu = sock * 32
     return [
         (
@@ -88,7 +91,7 @@ def panic_lines(slot: str, epoch: int) -> list[tuple[str, str]]:
 
 def bert_lines(slot: str) -> list[tuple[str, str]]:
     """Next boot: firmware hands the kernel the error record from the crash."""
-    sock, ch = dimm_location(slot)
+    sock, ch = mem_location(slot)
     r = _rng(slot, "bert")
     return [
         ("err", "BERT: Error records from previous boot:"),
@@ -98,7 +101,7 @@ def bert_lines(slot: str) -> list[tuple[str, str]]:
         ("err", f"[Hardware Error]:   physical_address: 0x{_addr(slot):016x}"),
         (
             "err",
-            f"[Hardware Error]:   node:{sock} card:{ch} module:0 rank:0 bank:{r.randrange(16)} "
+            f"[Hardware Error]:   node:{sock} card:0 module:{ch} rank:0 bank:{r.randrange(16)} "
             f"row:{r.randrange(65536)} column:{r.randrange(1024)}",
         ),
         ("err", "[Hardware Error]:   error_type: 3, multi-bit ECC"),

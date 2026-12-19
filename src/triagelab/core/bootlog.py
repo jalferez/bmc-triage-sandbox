@@ -114,7 +114,7 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
     add(f"Linux version {s.os_name.split()[-1]} (builder@sandbox) #1 SMP", dt=0.0)
     add("Command line: BOOT_IMAGE=/vmlinuz root=/dev/nvme0n1p2 ro console=ttyS0,115200")
     add(f"DMI: {s.model}, BIOS {s.bios_version}")
-    total_gb = sum(d.size_gb for d in s.dimms if d.present)
+    total_gb = sum(d.size_gb for d in s.memory if d.present)
     add(f"Memory: {total_gb * 1024 * 1024}K/{total_gb * 1024 * 1024}K available")
     ncpu = sum(c.cores for c in s.cpus) * (2 if s.firmware.hyperthreading else 1)
     add(f"smpboot: Allowing {ncpu} CPUs, 0 hotplug CPUs", dt=0.012)

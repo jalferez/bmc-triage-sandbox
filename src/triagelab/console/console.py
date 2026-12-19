@@ -50,11 +50,11 @@ node01 shell. Tools available here:
   lspci [-tv] [-nn] [-k] [-s BDF] [-vv]
   dmesg [-T] [--level=err,warn]
   ipmitool ...        (in-band, talks to the BMC)
-  i2cdetect -l | i2cdetect -y 0 | i2cget/i2cdump -y 0 ADDR   (DIMM SPD on the SMBus)
+  i2cdetect -l | i2cdetect -y 0 | i2cget/i2cdump -y 0 ADDR   (host SMBus)
   efibootmgr [-v]      UEFI boot entries (-n XXXX sets BootNext, -o sets BootOrder)
   lsblk               disks and partitions
   nvme list | nvme smart-log /dev/nvme0     NVMe drives and their health
-  edac-util [-v]      memory error counts per DIMM (since this boot)
+  edac-util [-v]      memory error counts per location (since this boot)
   systemctl reboot --firmware-setup    reboot straight into Setup
   reboot | poweroff | shutdown [-r|-h] now
 During POST on this console: F2/Del/s = Setup, F11/b = Boot Manager, F12/n = network boot.

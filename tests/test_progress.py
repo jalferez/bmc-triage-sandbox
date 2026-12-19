@@ -131,3 +131,8 @@ def test_overtime_costs_points_only_when_timed(store, clk):
     start(sid)
     clk.advance((par + 6) * 60)
     assert "min over par" not in submit("--force", "--cause", "1")
+
+
+def test_scenario_list_goes_easy_to_expert():
+    order = [scenarios.TIERS.index(sc.difficulty) for sc in scenarios.builtin()]
+    assert order == sorted(order)

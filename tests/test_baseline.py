@@ -6,10 +6,10 @@ def test_baseline_validates_and_is_healthy():
     node = load_baseline()
     assert node.system.power_state is PowerState.ON
     assert node.faults == []
-    assert len(node.system.dimms) == 8
+    assert len(node.system.memory) == 8
     assert node.chassis.cooling.type == "Direct liquid cooling"
     assert len(node.chassis.cooling.leak_sensors) == 6
-    assert 20 <= len(node.chassis.sensors) <= 40
+    assert 20 <= len(node.chassis.sensors) <= 45
 
 
 def test_sensor_ids_and_numbers_are_unique():

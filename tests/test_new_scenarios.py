@@ -147,18 +147,22 @@ def test_pcie_fatal_new_card_keeps_crashing(store, sh, clk):
     assert "Not fixed" in out and "SLOT2 didn't fix anything" in out
 
 
-def test_psu_fan(store, sh, clk):
-    start("psu-fan")
+def test_psu_output(store, sh, clk):
+    start("psu-output")
     _, sel = sh("bmc", "ipmitool sel elist")
     assert "Predictive failure" in sel and "Failure detected" in sel
     _, sdr = sh("bmc", "ipmitool sdr elist")
     assert "PSU2 Vin         | 52h | ok" in sdr  # AC is fine
+    assert "PSU1 Vout" in sdr and "PSU2 Vout" in sdr
+    _, jr = sh("bmc", "journalctl -u sbx-sensord")
+    assert "VOUT_UV_WARNING" in jr and "VOUT_UV_FAULT" in jr
+    assert "FAN" not in jr.upper().replace("FANS", "")
     lab("hw", "replace", "PSU2")
     assert "100/100" in submit("--cause", "2")
 
 
-def test_psu_fan_reseat_does_nothing(store, sh, clk):
-    start("psu-fan")
+def test_psu_output_reseat_does_nothing(store, sh, clk):
+    start("psu-output")
     sh("bmc", "ipmitool sel elist")
     sh("bmc", "ipmitool sdr elist")
     lab("hw", "reseat", "PSU2")
@@ -250,7 +254,7 @@ def test_weekend_alerts(store, sh, clk):
     sh("bmc", "ipmitool sdr elist")
     lab("hw", "reseat", "PSU2")
     lab("power", "off")
-    lab("hw", "replace", "DIMM_B2")
+    lab("hw", "replace", "CPU1_MODULE")
     lab("power", "on")
     wait_for_os(clk, store)
     assert "100/100" in submit("--cause", "2")

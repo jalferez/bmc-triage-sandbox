@@ -144,11 +144,11 @@ def _boot_events(tx: Tx, node: NodeState, view: View) -> None:
     s.post_code = view.post_code
     if view.post_stalled and not node.sim.stall_logged:
         node.sim.stall_logged = True
-        for f in node.active_faults("dimm_training_failure"):
+        for f in node.active_faults("mem_training_failure"):
             _sel(
                 tx,
                 view.now,
-                f"Memory: {f.target} training failure, slot disabled",
+                f"Memory: {f.target} training failure, channel disabled",
                 Severity.CRITICAL,
                 sensor=f.target,
                 sensor_type="Memory",
@@ -449,7 +449,7 @@ def _ecc_events(tx: Tx, node: NodeState, view: View) -> None:
         sim.ecc_boot = s.host_boot_at
         sim.ecc_logged = {}
         sim.ecc_sel = {}
-    for f in node.active_faults("dimm_ecc_errors"):
+    for f in node.active_faults("mem_ecc_errors"):
         slot = f.target
         esc = float(f.params.get("escalate_after_s") or 0)
         if esc and f.id not in sim.ue_done and view.now >= f.injected_at + timedelta(seconds=esc):
@@ -546,7 +546,7 @@ def _nvme_events(tx: Tx, node: NodeState, view: View) -> None:
             _dmesg(tx, done + timedelta(seconds=off), msg, level)
 
 
-# PSU faults other than AC: dead fan, firmware update
+# PSU faults other than AC: failing output stage, firmware update
 
 
 def _psu_state_events(tx: Tx, node: NodeState, view: View) -> None:
@@ -582,7 +582,7 @@ def _psu_state_events(tx: Tx, node: NodeState, view: View) -> None:
                     t,
                     "sbx-sensord",
                     412,
-                    f"{pid}: STATUS_WORD=0x0400 STATUS_FANS_1_2=0x80 (fan 1 fault), "
+                    f"{pid}: STATUS_WORD=0x8000 STATUS_VOUT=0x20 (VOUT_UV_WARNING), "
                     "output still on",
                     Severity.WARNING,
                 )
@@ -595,8 +595,8 @@ def _psu_state_events(tx: Tx, node: NodeState, view: View) -> None:
                     t,
                     "sbx-sensord",
                     412,
-                    f"{pid}: STATUS_WORD=0x0c44 STATUS_TEMPERATURE=0x80 (OT_FAULT) "
-                    "STATUS_FANS_1_2=0x80: over temperature, output shut down",
+                    f"{pid}: STATUS_WORD=0x8840 STATUS_VOUT=0x10 (VOUT_UV_FAULT): "
+                    "output undervoltage, output shut down",
                     Severity.CRITICAL,
                 )
             )

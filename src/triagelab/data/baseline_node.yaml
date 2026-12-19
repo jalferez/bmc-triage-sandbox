@@ -15,15 +15,17 @@ system:
   cpus:
     - {id: CPU0, model: Sandbox SC-3200 32-Core Processor, cores: 32, temp_sensor: cpu0_temp}
     - {id: CPU1, model: Sandbox SC-3200 32-Core Processor, cores: 32, temp_sensor: cpu1_temp}
-  dimms:
-    - {slot: DIMM_A1, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_A2, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_A3, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_A4, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_B1, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_B2, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_B3, size_gb: 32, speed_mts: 4800}
-    - {slot: DIMM_B4, size_gb: 32, speed_mts: 4800}
+  # LPDDR5X soldered next to each CPU: no slots, nothing to reseat. A bad
+  # package means a new compute module (the CPU and its memory together).
+  memory:
+    - {loc: CPU0_MEM0, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU0_MEM1, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU0_MEM2, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU0_MEM3, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU1_MEM0, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU1_MEM1, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU1_MEM2, size_gb: 32, speed_mts: 6400}
+    - {loc: CPU1_MEM3, size_gb: 32, speed_mts: 6400}
 
 manager:
   id: bmc
@@ -60,9 +62,9 @@ chassis:
       - {channel: 5, name: Leak Chassis Tray, number: 0xB5, watches: TRAY}
   psus:
     - {id: PSU1, name: Power Supply 1, model: SBX-PS1200, capacity_w: 1200,
-       sensors: [psu1_vin, psu1_pin, psu1_iout, psu1_temp]}
+       sensors: [psu1_vin, psu1_vout, psu1_pin, psu1_iout, psu1_temp]}
     - {id: PSU2, name: Power Supply 2, model: SBX-PS1200, capacity_w: 1200,
-       sensors: [psu2_vin, psu2_pin, psu2_iout, psu2_temp]}
+       sensors: [psu2_vin, psu2_vout, psu2_pin, psu2_iout, psu2_temp]}
   sensors:
     # --- temperatures
     - {id: inlet_temp, name: Inlet Temp, number: 0x01, kind: temperature, unit: C, base: 24.0,
@@ -84,10 +86,10 @@ chassis:
     - {id: cpu1_vr_temp, name: CPU1 VR Temp, number: 0x07, kind: temperature, unit: C, base: 43.0,
        thresholds: {upper_nc: 100.0, upper_c: 110.0, upper_nr: 115.0}, entity: CPU1,
        source: {bus: 4, addr: 0x61, reg: 0x8d}}
-    - {id: dimm_a_temp, name: DIMM A Temp, number: 0x08, kind: temperature, unit: C, base: 38.0,
-       thresholds: {upper_nc: 80.0, upper_c: 85.0, upper_nr: 95.0}, entity: DIMM_A}
-    - {id: dimm_b_temp, name: DIMM B Temp, number: 0x09, kind: temperature, unit: C, base: 37.0,
-       thresholds: {upper_nc: 80.0, upper_c: 85.0, upper_nr: 95.0}, entity: DIMM_B}
+    - {id: cpu0_mem_temp, name: CPU0 Mem Temp, number: 0x08, kind: temperature, unit: C, base: 38.0,
+       thresholds: {upper_nc: 80.0, upper_c: 85.0, upper_nr: 95.0}, entity: CPU0_MEM}
+    - {id: cpu1_mem_temp, name: CPU1 Mem Temp, number: 0x09, kind: temperature, unit: C, base: 37.0,
+       thresholds: {upper_nc: 80.0, upper_c: 85.0, upper_nr: 95.0}, entity: CPU1_MEM}
     - {id: chipset_temp, name: Chipset Temp, number: 0x0a, kind: temperature, unit: C, base: 44.0,
        thresholds: {upper_nc: 90.0, upper_c: 95.0, upper_nr: 100.0}, entity: SYSBOARD}
     - {id: nvme0_temp, name: NVMe0 Temp, number: 0x0b, kind: temperature, unit: C, base: 39.0,
@@ -129,10 +131,10 @@ chassis:
        thresholds: {lower_c: 0.95, lower_nc: 1.0, upper_nc: 1.1, upper_c: 1.15}, entity: SYSBOARD,
        source: {bus: 1, addr: 0x40, reg: 0x07}}
     - {id: cpu0_vddq, name: CPU0 VDDQ, number: 0x18, kind: voltage, unit: V, base: 1.1,
-       thresholds: {lower_c: 0.99, lower_nc: 1.04, upper_nc: 1.16, upper_c: 1.21}, entity: DIMM_A,
+       thresholds: {lower_c: 0.99, lower_nc: 1.04, upper_nc: 1.16, upper_c: 1.21}, entity: CPU0_MEM,
        source: {bus: 1, addr: 0x40, reg: 0x08}}
     - {id: cpu1_vddq, name: CPU1 VDDQ, number: 0x19, kind: voltage, unit: V, base: 1.1,
-       thresholds: {lower_c: 0.99, lower_nc: 1.04, upper_nc: 1.16, upper_c: 1.21}, entity: DIMM_B,
+       thresholds: {lower_c: 0.99, lower_nc: 1.04, upper_nc: 1.16, upper_c: 1.21}, entity: CPU1_MEM,
        source: {bus: 1, addr: 0x40, reg: 0x09}}
     - {id: vbat, name: VBAT, number: 0x1a, kind: voltage, unit: V, base: 3.02,
        thresholds: {lower_c: 2.6, lower_nc: 2.8}, entity: SYSBOARD,
@@ -172,6 +174,12 @@ chassis:
     - {id: psu2_temp, name: PSU2 Temp, number: 0x57, kind: temperature, unit: C, base: 35.0,
        thresholds: {upper_nc: 65.0, upper_c: 70.0, upper_nr: 75.0}, entity: PSU2,
        source: {bus: 1, addr: 0x59, reg: 0x8d}, standby: true}
+    - {id: psu1_vout, name: PSU1 Vout, number: 0x5b, kind: voltage, unit: V, base: 12.05,
+       thresholds: {lower_c: 11.4, lower_nc: 11.6, upper_nc: 12.6, upper_c: 12.8}, entity: PSU1,
+       source: {bus: 1, addr: 0x58, reg: 0x8b}, standby: true}
+    - {id: psu2_vout, name: PSU2 Vout, number: 0x5c, kind: voltage, unit: V, base: 12.05,
+       thresholds: {lower_c: 11.4, lower_nc: 11.6, upper_nc: 12.6, upper_c: 12.8}, entity: PSU2,
+       source: {bus: 1, addr: 0x59, reg: 0x8b}, standby: true}
     - {id: cpu0_power, name: CPU0 Power, number: 0x58, kind: power, unit: W, base: 145.0,
        thresholds: {upper_nc: 270.0, upper_c: 290.0}, entity: CPU0}
     - {id: cpu1_power, name: CPU1 Power, number: 0x59, kind: power, unit: W, base: 138.0,
@@ -185,15 +193,8 @@ i2c:
     - id: 0
       name: host-smbus-0
       owner: host
-      devices:
-        - {addr: 0x50, model: SBX-SPD5, role: spd_DIMM_A1}
-        - {addr: 0x51, model: SBX-SPD5, role: spd_DIMM_A2}
-        - {addr: 0x52, model: SBX-SPD5, role: spd_DIMM_A3}
-        - {addr: 0x53, model: SBX-SPD5, role: spd_DIMM_A4}
-        - {addr: 0x54, model: SBX-SPD5, role: spd_DIMM_B1}
-        - {addr: 0x55, model: SBX-SPD5, role: spd_DIMM_B2}
-        - {addr: 0x56, model: SBX-SPD5, role: spd_DIMM_B3}
-        - {addr: 0x57, model: SBX-SPD5, role: spd_DIMM_B4}
+      # soldered LPDDR5X has no SPD EEPROMs, so nothing answers here
+      devices: []
     - id: 1
       name: bmc-i2c-1-power
       owner: bmc

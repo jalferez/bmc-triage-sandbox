@@ -146,7 +146,7 @@ def test_nic_messy_run_loses_points(store, sh, clk):
     out = submit("--cause", "1")
     assert "-10" in out and "unsafe" in out
     assert "replace SLOT1 didn't fix anything" in out
-    assert "reseat:SLOT2 would have done it cheaper" in out
+    assert "reseat SLOT2 would have done it cheaper" in out
     assert "didn't look at PCIe" in out
     assert "wrong root cause" in out
     # 100 - 10 unsafe - 10 wrong part - 5 cheaper - 5 evidence - 15 cause
@@ -207,15 +207,28 @@ def test_inlet_sensor(store, sh, clk):
     assert "100/100" in submit("--cause", "2")
 
 
-def test_dimm_train(store, sh, clk):
-    start("dimm-train")
+def test_mem_train(store, sh, clk):
+    start("mem-train")
     code, out = sh("bmc", "ipmitool sel elist")
-    assert "DIMM_B2" in out
+    assert "CPU1_MEM1" in out
+    assert "CPU1_MEM1" not in lab("hw", "parts").output  # soldered, not a part
     lab("power", "force-off")
-    lab("hw", "reseat", "DIMM_B2")
+    lab("power", "ac-cycle")
+    clk.advance(120)
     lab("power", "on")
     wait_for_os(clk, store)
     assert "100/100" in submit("--cause", "3")
+
+
+def test_mem_train_module_swap_works_but_costs_more(store, sh, clk):
+    start("mem-train")
+    sh("bmc", "ipmitool sel elist")
+    lab("power", "force-off")
+    lab("hw", "replace", "CPU1_MODULE")
+    lab("power", "on")
+    wait_for_os(clk, store)
+    out = submit("--cause", "3")
+    assert "an AC power cycle would have done it cheaper" in out
 
 
 def test_no_boot_fixed_from_uefi_shell(store, sh, clk):
@@ -284,22 +297,22 @@ def test_hints_and_spoilers_cost_points(store, sh, clk):
 
 
 def test_abandon_shows_answer_and_keeps_node(store, sh, clk):
-    start("dimm-train")
+    start("mem-train")
     r = lab("scenario", "abandon", "-y")
-    assert "DIMM_B2" in r.output and "reseat:DIMM_B2" in r.output
+    assert "CPU1_MEM1" in r.output and "replace:CPU1_MODULE" in r.output
     assert lab("scenario", "hint").exit_code == 1  # nothing running
     with session(store) as s:
         assert s.node.active_faults()
 
 
 def test_scores_survive_reset_and_show_in_list(store, sh, clk):
-    start("dimm-train")
+    start("mem-train")
     submit("--cause", "1", "--force")
     assert lab("reset", "-y").exit_code == 0
     r = lab("scenario", "list")
-    assert "dimm-train" in r.output
+    assert "mem-train" in r.output
     with store.transaction() as tx:
-        assert "dimm-train" in json.loads(tx.get_meta("scores"))
+        assert "mem-train" in json.loads(tx.get_meta("scores"))
 
 
 def test_scenario_commands_need_a_scenario(store, sh):
@@ -322,7 +335,7 @@ def iter_input(lines):
 
 
 def test_submit_asks_for_root_cause(store, sh, clk):
-    start("dimm-train")
+    start("mem-train")
     r = lab("scenario", "submit", input="9\n3\n")
     assert r.exit_code == 0, r.output
     assert "Pick a number from 1 to 4" in r.output
@@ -397,7 +410,7 @@ def test_psu_redundancy_downtime_costs_points(store, sh, clk):
     lab("power", "on")
     wait_for_os(clk, store)
     out = submit("--cause", "2")
-    assert "took the host down" in out and "reseat:PSU2 would have done it cheaper" in out
+    assert "took the host down" in out and "reseat PSU2 would have done it cheaper" in out
     assert last_score(store, "psu-redundancy") == 85
 
 
@@ -416,12 +429,12 @@ def test_ecc_reboot(store, sh, clk):
     assert "BERT: Error records from previous boot" in dm
     assert "multi-bit ECC" in dm
     assert "Kernel panic" not in dm  # gone with the old boot
-    assert "CE memory read error on CPU_SrcID#0_MC#0_Chan#2_DIMM#0" in dm
-    assert "Chan#2_DIMM#0" in sh("host", "edac-util")[1]
-    assert "CPU0 channel 2" in " ".join(lab("hw", "parts").output.split())
+    assert "CE CPU0_MEM2 on CPU0_MEM2" in dm
+    assert "CPU0_MEM2" in sh("host", "edac-util")[1]
+    assert "CPU0_MEM0-3" in " ".join(lab("hw", "parts").output.split())
     lab("power", "off")
     clk.advance(30)
-    lab("hw", "replace", "DIMM_A3")
+    lab("hw", "replace", "CPU0_MODULE")
     lab("power", "on")
     wait_for_os(clk, store)
     clk.advance(600)
@@ -433,13 +446,14 @@ def test_ecc_reseat_doesnt_help(store, sh, clk):
     start("ecc-reboot")
     sh("bmc", "ipmitool sel elist")
     lab("power", "off")
-    lab("hw", "reseat", "DIMM_A3")
+    lab("power", "ac-cycle")
+    clk.advance(120)
     lab("power", "on")
     wait_for_os(clk, store)
     clk.advance(300)
     assert "Corrected Errors" in sh("host", "edac-util")[1]
     out = submit("--cause", "3")
-    assert "Not fixed" in out and "reseat DIMM_A3 didn't fix anything" in out
+    assert "Not fixed" in out and "an AC power cycle didn't fix anything" in out
 
 
 def test_nvme_readonly(store, sh, clk):

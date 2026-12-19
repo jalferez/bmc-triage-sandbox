@@ -189,7 +189,7 @@ class Screens:
         with session(self.store) as s:
             n = s.view.node
             sysm = n.system
-            good = sum(d.size_gb for d in sysm.dimms if d.status.value == "OK")
+            good = sum(d.size_gb for d in sysm.memory if d.status.value == "OK")
             lines = [
                 f"   BIOS version       {sysm.bios_version}",
                 "   Build date         03/03/2025",
@@ -200,7 +200,8 @@ class Screens:
             for c in sysm.cpus:
                 lines.append(f"   {c.id:<18} {c.model}")
             lines += [
-                f"   Memory             {good} GB usable ({len(sysm.dimms)} DIMMs installed)",
+                f"   Memory             {good} GB usable "
+                f"(LPDDR5X, {len(sysm.memory)} packages, soldered)",
                 f"   BMC                firmware {n.manager.firmware_version}, "
                 f"IP {n.manager.ip_address}",
                 f"   System date/time   {s.now:%m/%d/%Y %H:%M:%S} UTC (kept by the BMC)",
@@ -247,12 +248,12 @@ class Screens:
 
     def view_memory(self) -> None:
         with session(self.store) as s:
-            dimms = s.view.node.system.dimms
+            mem = s.view.node.system.memory
         self.out("")
-        self.out("   Slot      Size   Speed      Status")
-        for d in dimms:
+        self.out("   Location   Size   Speed      Status")
+        for d in mem:
             st = "OK" if d.status.value == "OK" else "Disabled (training failed)"
-            self.out(f"   {d.slot:<9} {d.size_gb:>3}GB  {d.speed_mts} MT/s  {st}")
+            self.out(f"   {d.loc:<10} {d.size_gb:>3}GB  {d.speed_mts} MT/s  {st}")
         self.ask("Enter to go back: ")
 
     def view_pcie(self) -> None:

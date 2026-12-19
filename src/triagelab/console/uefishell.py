@@ -94,7 +94,7 @@ HELP: dict[str, Help] = {
     "smbiosview": Help(
         "show SMBIOS tables",
         "smbiosview [-t type]",
-        ["types: 0 BIOS, 1 system, 2 board, 3 chassis, 4 CPU, 9 slots, 17 DIMMs, 38 IPMI"],
+        ["types: 0 BIOS, 1 system, 2 board, 3 chassis, 4 CPU, 9 slots, 17 memory, 38 IPMI"],
     ),
     "memmap": Help("show the UEFI memory map", "memmap"),
     "acpiview": Help("list ACPI tables", "acpiview -l"),
@@ -723,7 +723,7 @@ class Shell:
 
     def c_memmap(self, args: list[str]) -> list[str]:
         with session(self.store) as s:
-            total = sum(d.size_gb for d in s.view.node.system.dimms if d.status.value == "OK")
+            total = sum(d.size_gb for d in s.view.node.system.memory if d.status.value == "OK")
         top = 0x100000000 + total * (1 << 30) - 0x80000000
         rows = [
             ("Available", 0x0, 0x9FFFF),
@@ -923,10 +923,12 @@ def diag_report(s: Session) -> list[str]:
     warn = fail = 0
     out = ["SBX Hardware Check 1.4", ""]
     out.append("[Memory]")
-    for d in n.system.dimms:
+    for d in n.system.memory:
         ok = d.status.value == "OK"
         fail += 0 if ok else 1
-        out.append(f"  {d.slot:<8} {d.size_gb}GB DDR5-{d.speed_mts} ... {'PASS' if ok else 'FAIL'}")
+        out.append(
+            f"  {d.loc:<9} {d.size_gb}GB LPDDR5X-{d.speed_mts} ... {'PASS' if ok else 'FAIL'}"
+        )
     out.append("[PCIe]")
     for d in n.pcie.devices:
         if not (d.slot and d.link and d.bdf.endswith(".0")):

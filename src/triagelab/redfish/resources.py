@@ -143,25 +143,25 @@ def metadata_xml() -> str:
 # health of the pieces, shared by the resources and the rollups
 
 
-def dimm_health(node: NodeState, view: View) -> dict[str, tuple[str, str]]:
+def mem_health(node: NodeState, view: View) -> dict[str, tuple[str, str]]:
     """slot -> (State, Health)"""
     crashed = {
         f.target
         for f in node.faults
-        if f.type == "dimm_ecc_errors" and not f.resolved and f.id in node.sim.ue_done
+        if f.type == "mem_ecc_errors" and not f.resolved and f.id in node.sim.ue_done
     }
     out = {}
-    for d in view.node.system.dimms:
+    for d in view.node.system.memory:
         if not d.present:
-            out[d.slot] = ("Absent", "OK")
+            out[d.loc] = ("Absent", "OK")
         elif d.status is not Health.OK:
-            out[d.slot] = ("Disabled", "Critical")
-        elif d.slot in crashed:
-            out[d.slot] = ("Enabled", "Critical")
-        elif view.ecc.get(d.slot):
-            out[d.slot] = ("Enabled", "Warning")
+            out[d.loc] = ("Disabled", "Critical")
+        elif d.loc in crashed:
+            out[d.loc] = ("Enabled", "Critical")
+        elif view.ecc.get(d.loc):
+            out[d.loc] = ("Enabled", "Warning")
         else:
-            out[d.slot] = ("Enabled", "OK")
+            out[d.loc] = ("Enabled", "OK")
     return out
 
 
@@ -183,7 +183,7 @@ def pcie_health(fns: list[PcieDevice]) -> tuple[str, str]:
 
 
 def system_health(node: NodeState, view: View) -> str:
-    parts = [h for _, h in dimm_health(node, view).values()]
+    parts = [h for _, h in mem_health(node, view).values()]
     parts += [pcie_health(fns)[1] for fns in pcie_groups(view).values()]
     if view.throttling or view.failsafe:
         parts.append("Warning")
@@ -204,7 +204,7 @@ def system(node: NodeState, view: View) -> dict:
     enabled = "Disabled"
     if s.boot_override != "none":
         enabled = "Continuous" if s.boot_override_persistent else "Once"
-    total_gb = sum(d.size_gb for d in s.dimms if d.present)
+    total_gb = sum(d.size_gb for d in s.memory if d.present)
     threads = 2 if fw.hyperthreading else 1
     identify = s.identify_forced or bool(s.identify_until and s.identify_until > view.now)
     return {
@@ -243,7 +243,7 @@ def system(node: NodeState, view: View) -> dict:
         },
         "MemorySummary": {
             "TotalSystemMemoryGiB": total_gb,
-            "Status": status(health=worst(*(h for _, h in dimm_health(node, view).values()))),
+            "Status": status(health=worst(*(h for _, h in mem_health(node, view).values()))),
         },
         "Processors": link(f"{SYS}/Processors"),
         "Memory": link(f"{SYS}/Memory"),
@@ -304,7 +304,7 @@ def memory_collection(node: NodeState) -> dict:
         f"{SYS}/Memory",
         "MemoryCollection.MemoryCollection",
         "Memory Module Collection",
-        [f"{SYS}/Memory/{d.slot}" for d in node.system.dimms],
+        [f"{SYS}/Memory/{d.loc}" for d in node.system.memory],
     )
 
 
@@ -312,7 +312,7 @@ def _ue_count(node: NodeState, slot: str) -> int:
     return sum(
         1
         for f in node.faults
-        if f.type == "dimm_ecc_errors"
+        if f.type == "mem_ecc_errors"
         and f.target == slot
         and f.id in node.sim.ue_done
         and not f.resolved
@@ -320,32 +320,32 @@ def _ue_count(node: NodeState, slot: str) -> int:
 
 
 def memory(node: NodeState, view: View, slot: str) -> dict | None:
-    d = next((x for x in node.system.dimms if x.slot == slot), None)
+    d = next((x for x in node.system.memory if x.loc == slot), None)
     if d is None:
         return None
-    sock, ch = hwerrors.dimm_location(slot)
-    state, health = dimm_health(node, view)[slot]
-    n = node.system.dimms.index(d)
+    sock, ch = hwerrors.mem_location(slot)
+    state, health = mem_health(node, view)[slot]
+    n = node.system.memory.index(d)
     return {
         "@odata.id": f"{SYS}/Memory/{slot}",
         "@odata.type": "#Memory.v1_17_0.Memory",
         "Id": slot,
         "Name": f"Memory {slot}",
         "DeviceLocator": slot,
-        "MemoryDeviceType": "DDR5",
+        "MemoryDeviceType": "LPDDR5_SDRAM",
         "MemoryType": "DRAM",
-        "BaseModuleType": "RDIMM",
+        "BaseModuleType": "Die",
         "CapacityMiB": d.size_gb * 1024,
         "OperatingSpeedMhz": d.speed_mts,
         "AllowedSpeedsMHz": [d.speed_mts],
         "DataWidthBits": 64,
         "BusWidthBits": 80,
-        "RankCount": 2,
+        "RankCount": 1,
         "ErrorCorrection": "MultiBitECC",
         "Manufacturer": VENDOR,
-        "PartNumber": f"SBX-DR5-{d.size_gb}G",
+        "PartNumber": f"SBX-LP5X-{d.size_gb}G",
         "SerialNumber": f"SBXM{0x51A000 + n:08X}",
-        "MemoryLocation": {"Socket": sock, "MemoryController": 0, "Channel": ch, "Slot": 0},
+        "MemoryLocation": {"Socket": sock, "MemoryController": 0, "Channel": ch},
         "Location": service_label(slot),
         "Status": status(state, health),
         "Metrics": link(f"{SYS}/Memory/{slot}/MemoryMetrics"),
@@ -353,7 +353,7 @@ def memory(node: NodeState, view: View, slot: str) -> dict | None:
 
 
 def memory_metrics(node: NodeState, view: View, slot: str) -> dict | None:
-    if slot not in {d.slot for d in node.system.dimms}:
+    if slot not in {d.loc for d in node.system.memory}:
         return None
     ce = view.ecc.get(slot, 0)
     ue = _ue_count(node, slot)
@@ -546,10 +546,10 @@ def _context(sensor: Sensor) -> str:
         return special[sid]
     if "vr" in sid or "vcore" in sid or "vddq" in sid:
         return "VoltageRegulator"
+    if ent.endswith("_MEM"):
+        return "Memory"
     if ent.startswith("CPU"):
         return "CPU"
-    if ent.startswith("DIMM"):
-        return "Memory"
     if ent.startswith("PSU"):
         return "PowerSupply"
     return {"SLOT1": "StorageDevice", "SLOT2": "NetworkingDevice", "SLOT3": "StorageDevice",

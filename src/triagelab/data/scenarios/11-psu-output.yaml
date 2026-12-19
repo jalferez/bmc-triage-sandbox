@@ -1,4 +1,4 @@
-id: psu-fan
+id: psu-output
 title: Redundancy lost, cord looks fine
 difficulty: medium
 skills: [power, sensors, logs, judgment]
@@ -15,29 +15,29 @@ brief: |
 elapsed: 1h30m
 events:
   - at: 0
-    fault: {type: psu_fan_fail, target: PSU2}
+    fault: {type: psu_output_fail, target: PSU2}
 evidence: [sel, sensors]
 prefer: [replace:PSU2]
 no_downtime: true
 root_cause:
   choices:
     - PSU2 lost its AC input, the cord is loose
-    - PSU2's fan failed, it overheated and shut itself down
+    - PSU2's output stage failed, its 12 V sagged until it shut itself down
     - PSU1 is overloaded and dropped PSU2
     - the BMC is misreading PSU2
   answer: 2
 hints:
   - Read the SEL from the start. What did PSU2 say first, before redundancy was lost?
-  - "Compare PSU1 and PSU2 in ipmitool sdr elist: Vin, Pin, Temp. Is PSU2 getting AC?"
-  - The BMC journal decodes PSU2's PMBus status. STATUS_FANS and STATUS_TEMPERATURE mean what they say.
+  - "Compare PSU1 and PSU2 in ipmitool sdr elist: Vin and Vout. Is PSU2 getting AC?"
+  - The BMC journal decodes PSU2's PMBus status. STATUS_VOUT tells you which side of the PSU gave up.
 debrief: |
   This one is not node07's problem. PSU2 Vin still reads about 231 V, so AC
   is there. The SEL tells the story in order: "PSU2 Status: Predictive
-  failure" right away (the fan stopped), PSU2 Temp climbing through its
-  warning and critical thresholds, then "Failure detected" and "Redundancy
-  Lost" when it shut itself down. The journal decodes PMBus: STATUS_FANS_1_2
-  0x80 is fan 1 fault, STATUS_TEMPERATURE 0x80 is over-temperature fault,
-  STATUS_WORD 0x0c44 has no input bits set.
+  failure" once its 12 V output drifted under 11.8 V, then "Failure
+  detected" and "Redundancy Lost" when it fell through 11.4 V and the PSU
+  shut itself off. The journal decodes PMBus: STATUS_VOUT 0x20 is an
+  output undervoltage warning, 0x10 is the fault, and STATUS_WORD 0x8840
+  has no input bits set. Input fine, output dead: the PSU itself.
 
-  A reseat doesn't fix a dead fan. Replace PSU2: it's hot-swap and PSU1
-  carries the load meanwhile, so the host never goes down.
+  A reseat doesn't fix a failing output stage. Replace PSU2: it's hot-swap
+  and PSU1 carries the load meanwhile, so the host never goes down.

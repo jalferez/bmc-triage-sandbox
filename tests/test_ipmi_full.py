@@ -73,8 +73,8 @@ def test_i2c_buses_and_dump(sh):
     assert "SBXB0000001" in _ascii(out)
     _, out = sh("bmc", "i2cdump -y 6 0x50")
     assert "busy" in out
-    _, out = sh("host", "i2cdump -y 0 0x55")
-    assert "SBX-32G4800R" in _ascii(out)
+    code, _ = sh("host", "i2cget -y 0 0x55 0x00")
+    assert code != 0  # no SPD EEPROMs: the memory is soldered
 
 
 def _ascii(dump: str) -> str:
@@ -125,7 +125,7 @@ def test_sdr_variants(sh, node_store, clk):
     _, out = sh("bmc", "ipmitool sdr entity 30")
     assert out.count("Leak") == 6 and "Coolant Flow" in out
     _, out = sh("bmc", "ipmitool sdr entity 32")
-    assert "DIMM A Temp" in out and "CPU1 VDDQ" in out
+    assert "CPU0 Mem Temp" in out and "CPU1 VDDQ" in out
     inject(node_store, "coolant_flow_low", "CPU0_PLATE")
     clk.advance(20)
     _, out = sh("bmc", "ipmitool sdr elist compact")
@@ -238,7 +238,7 @@ def test_raw_i2c_spd(sh):
     _, out = sh("bmc", "ipmitool i2c bus=3 0x48 1 0x00")
     assert "NAK" in out  # 7-bit address given where 8-bit is expected
     _, out = sh("bmc", "ipmitool spd 0 0xa0")
-    assert "DDR5" in out and "SBX-32G4800R" in out
+    assert "NAK" in out  # soldered LPDDR5X has no SPD EEPROM to read
 
 
 def test_dcmi_and_misc(sh):

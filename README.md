@@ -126,8 +126,8 @@ No hints in a test, and going over par costs points. Details in
 | Host | `lspci`, `dmesg`, `efibootmgr`, `lsblk`, `nvme`, `edac-util`, in-band `ipmitool` |
 | Firmware | POST codes, Setup, Boot Manager, a UEFI shell, network boot. Version history, a firmware repo with release notes, updates through Redfish (BMC, BIOS, PSU, NIC, NVMe) |
 | Cooling | cold plates, manifold, quick disconnects, coolant flow/pressure/temps, six leak sensors, leak power-off |
-| Hardware | 40 analog sensors, PMBus PSUs, FRU EEPROMs, DIMM SPD, six I2C buses |
-| Faults | degraded PCIe link, fatal PCIe errors, dead I2C chip, stuck sensor, low coolant flow, leak, bad leak cable, DIMM training failure, ECC errors that end in a crash, PSU AC loss, PSU fan failure, dead CMOS battery, NVMe dropping off the bus, BMC network misconfig, firmware with known bugs |
+| Hardware | 42 analog sensors, soldered LPDDR5X memory, PMBus PSUs, FRU EEPROMs, six I2C buses |
+| Faults | degraded PCIe link, fatal PCIe errors, dead I2C chip, stuck sensor, low coolant flow, leak, bad leak cable, memory training failure, ECC errors that end in a crash, PSU AC loss, failing PSU output, dead CMOS battery, NVMe dropping off the bus, BMC network misconfig, firmware with known bugs |
 
 Everything reads from one node, so `ipmitool`, Redfish and the host always
 agree. Time only moves when you run a command: each command replays what

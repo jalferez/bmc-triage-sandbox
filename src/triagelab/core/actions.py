@@ -298,6 +298,29 @@ def ac_restored(tx: Tx, node: NodeState, now: datetime) -> None:
         _power_on(tx, node, m.booted_at + timedelta(seconds=2))
 
 
+def ac_cycle(tx: Tx, node: NodeState, now: datetime) -> Result:
+    """Pull both power cords, wait a minute, plug them back in. Everything goes dark,
+    BMC included, and the board retrains memory from scratch on the next boot."""
+    from triagelab.core.faults import AC_CYCLE_FIX
+
+    was_on = node.system.power_state is PowerState.ON
+    tx.audit(now, "hw", AC_CYCLE_FIX)
+    if was_on:
+        tx.audit(now, "power", "AC power cycle")  # downtime, for grading
+    for f in node.active_faults():
+        if AC_CYCLE_FIX in f.fixed_by:
+            f.resolved = True
+            f.resolved_at = now
+    ac_lost(tx, node, now)
+    ac_restored(tx, node, now + timedelta(seconds=60))
+    back = 60 + BMC_REBOOT_S
+    return Result(
+        "Pulled both power cords, waited a minute, plugged them back in. "
+        f"The BMC is booting (about {back:.0f} s), then the host follows the power restore "
+        "policy. lab power on once the BMC is up."
+    )
+
+
 # BMC
 
 
@@ -340,8 +363,8 @@ def hw_targets(node: NodeState) -> dict[str, bool]:
     for d in node.pcie.devices:
         if d.slot:
             out[d.slot] = False
-    for d in node.system.dimms:
-        out[d.slot] = False
+    for c in node.system.cpus:
+        out[f"{c.id}_MODULE"] = False
     for part in node.chassis.cooling.parts:
         out[part.id] = part.hotswap
     for p in node.chassis.psus:
@@ -364,9 +387,13 @@ def hw_describe(node: NodeState) -> dict[str, str]:
         if d.slot and d.kind == "endpoint":
             # 0000:3b:00.1 -> 3b:00, so both ports of a card read as one
             out.setdefault(d.slot, []).append(f"{d.name} (PCIe {d.bdf[5:-2]})")
-    for d in node.system.dimms:
-        cpu, ch = ord(d.slot[5]) - ord("A"), int(d.slot[6:]) - 1  # DIMM_B3: CPU1 channel 2
-        out.setdefault(d.slot, []).append(f"{d.size_gb} GB DIMM, CPU{cpu} channel {ch}")
+    for c in node.system.cpus:
+        mem = [m for m in node.system.memory if m.loc.startswith(f"{c.id}_")]
+        gb = sum(m.size_gb for m in mem)
+        locs = f"{mem[0].loc}-{mem[-1].loc[-1]}" if mem else "none"
+        out[f"{c.id}_MODULE"] = [
+            f"{c.id} and its soldered LPDDR5X ({locs}, {gb} GB), replaced as one part"
+        ]
     for part in node.chassis.cooling.parts:
         out.setdefault(part.id, []).append(part.name)
     for p in node.chassis.psus:

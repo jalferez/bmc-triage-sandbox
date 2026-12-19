@@ -1,0 +1,43 @@
+id: mem-train
+title: Stuck in POST after patching
+difficulty: medium
+skills: [memory, boot, logs]
+par: 8m
+brief: |
+  TICKET 4547  node01  P2
+  Opened by: patching automation
+
+  Reboot after kernel patching never came back. Host has been unreachable
+  since. BMC answers fine. Please fix and let us know when the host is up.
+elapsed: 40m
+events:
+  - at: 0
+    fault: {type: mem_training_failure, target: CPU1_MEM1}
+  - at: 2m
+    power: restart
+evidence: [sel]
+prefer: [ac-cycle:NODE]
+root_cause:
+  choices:
+    - the new kernel doesn't boot
+    - the boot order changed during patching
+    - CPU1's memory failed training and POST stopped
+    - the NVMe drive died
+  answer: 3
+hints:
+  - Is the host stuck in the OS, the boot loader, or before that? Look at the POST code.
+  - The SEL logs memory events with the location name.
+  - The memory is soldered, there's nothing to reseat. A full AC power cycle (lab power ac-cycle) drains the board and makes it retrain memory from scratch. Replace the module only if that doesn't work.
+debrief: |
+  CPU1_MEM1 failed memory training on the reboot, so POST stopped before the
+  OS ever ran. The new kernel had nothing to do with it. The SEL has a
+  memory event naming the location and a POST error with the code, and the
+  host console shows it sitting at memory training.
+
+  On this node the memory is LPDDR5X soldered next to each CPU, so there's
+  no DIMM to reseat. The cheap first try is a full AC power cycle: pull both
+  cords, wait, plug them back in. The board loses standby power, forgets its
+  saved training data and retrains every channel on the next boot. A
+  training glitch clears that way. If it fails again, the part is the whole
+  CPU1 compute module (CPU and memory together), which is a much bigger
+  swap, so it's worth the AC cycle first.

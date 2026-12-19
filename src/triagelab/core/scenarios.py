@@ -182,7 +182,7 @@ SKILLS: dict[str, str] = {
     "sensors": "sensors, thresholds and what normal looks like",
     "power": "PSUs, power redundancy, AC loss",
     "cooling": "liquid cooling: flow, pressure, leaks",
-    "memory": "DIMMs: ECC, training, crashes",
+    "memory": "soldered memory: ECC, training, crashes",
     "pcie": "PCIe links, AER errors, cards and risers",
     "storage": "NVMe drives",
     "boot": "boot flow: POST, Setup, boot order, UEFI shell",
@@ -267,7 +267,8 @@ def builtin() -> list[Scenario]:
     for f in sorted(_builtin_dir().iterdir(), key=lambda f: f.name):
         if f.name.endswith((".yaml", ".yml")):
             out.append(Scenario.model_validate(yaml.safe_load(f.read_text())))
-    return out
+    # easiest first; the file number breaks ties
+    return sorted(out, key=lambda sc: TIERS.index(sc.difficulty) if sc.difficulty in TIERS else 99)
 
 
 def find(name: str) -> Scenario:
@@ -607,6 +608,14 @@ OVERTIME_PER_MIN = 2
 OVERTIME_MAX = 20
 
 
+def _fix_text(key: str) -> str:
+    """reseat:SLOT2 -> "reseat SLOT2", for the grade report."""
+    if key == faults.AC_CYCLE_FIX:
+        return "an AC power cycle"
+    act, part = key.split(":", 1)
+    return f"a firmware update of {part}" if act == "firmware" else f"{act} {part}"
+
+
 def grade(
     tx: Tx,
     sc: Scenario,
@@ -635,16 +644,13 @@ def grade(
     flashed = [cmd for ch, cmd in audit if ch == "fw"]
     wrong = [k for k in touched if k not in fixes]
     for k in wrong[:3]:
-        act, part = k.split(":", 1)
-        g.lines.append(Line(-10, f"{act} {part} didn't fix anything", "wrong_part"))
+        g.lines.append(Line(-10, f"{_fix_text(k)} didn't fix anything", "wrong_part"))
     if len(wrong) > 3:
         g.lines.append(Line(0, f"(and {len(wrong) - 3} more part swaps, not counted)"))
     if sc.prefer and g.fixed:
         right = [k for k in touched + flashed if k in fixes]
         if right and not any(k in sc.prefer for k in right):
-            cheaper = " or ".join(
-                p.replace("firmware:", "a firmware update of ") for p in sc.prefer
-            )
+            cheaper = " or ".join(_fix_text(p) for p in sc.prefer)
             g.lines.append(Line(-5, f"fixed, but {cheaper} would have done it cheaper", "pricier"))
 
     # downtime nobody needed

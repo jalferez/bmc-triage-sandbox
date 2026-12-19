@@ -63,7 +63,7 @@ families:
         date: 2025-04-20
         image: sbx-bios-2.2.0.bin
         notes: |
-          - Memory: training retries on DIMMs that fail the first pass.
+          - Memory: training retries on channels that fail the first pass.
       - version: SBX-BIOS 2.3.1
         date: 2025-08-14
         image: sbx-bios-2.3.1.bin

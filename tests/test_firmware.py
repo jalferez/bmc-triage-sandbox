@@ -194,7 +194,7 @@ def test_shell_hardware_views(node_store, sh, clk):
     assert "BlockIo" in out and "NVM Express Driver" in out
     assert "Vendor F1A0 Device 0101" in out
     assert "speed 8 GT/s, width x4   <-- below capability" in out
-    assert "DeviceLocator: DIMM_B4" in out and "Size: 32 GB" in out
+    assert "DeviceLocator: CPU1_MEM3" in out and "Size: 32 GB" in out
     assert "Available" in out and "MB)" in out
     assert "mac addr     : 02:00:5e:20:00:01" in out
     assert "UEFI Interactive Shell v2.2" in out

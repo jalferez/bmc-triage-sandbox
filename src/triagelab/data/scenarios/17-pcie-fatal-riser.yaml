@@ -23,7 +23,7 @@ root_cause:
     - the new NIC in SLOT2 is bad too
     - a bug in the NIC driver panics the kernel
     - the PCIe link between the root port and the card keeps failing; the root port (3a:00.0) reports it, not the card, and a new card didn't help. The riser in between is bad
-    - a DIMM is throwing uncorrectable errors
+    - the memory is throwing uncorrectable errors
   answer: 3
 hints:
   - The host's dmesg starts over at every reboot. What does the SEL say happened right before each reset?

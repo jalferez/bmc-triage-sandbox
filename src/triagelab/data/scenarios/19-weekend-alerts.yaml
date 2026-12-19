@@ -17,7 +17,7 @@ brief: |
 elapsed: 2d
 events:
   - at: 2h
-    fault: {type: dimm_ecc_errors, target: DIMM_B2, params: {rate_per_min: 0.4}}
+    fault: {type: mem_ecc_errors, target: CPU1_MEM1, params: {rate_per_min: 0.4}}
   - at: 9h
     sel: {message: "Inlet Temp: Upper Non-critical going high (reading 38 C)", sensor: Inlet Temp, type: Temperature, severity: warning}
   - at: 9h20m
@@ -33,13 +33,13 @@ events:
   - at: 1d2h1m
     sel: {message: "Leak Rear QD: Sensor failure (cable open)", sensor: Leak Rear QD, type: Cooling Device, direction: Deasserted}
 evidence: [sel, sensors]
-prefer: [reseat:PSU2, replace:DIMM_B2]
+prefer: [reseat:PSU2, replace:CPU1_MODULE]
 root_cause:
   question: What actually needed fixing?
   choices:
     - the leak sensor harness again, and PSU2
-    - PSU2 had no AC after the feed B work, and DIMM_B2 keeps throwing correctable ECC errors; the leak, intrusion and inlet events were one-offs that cleared
-    - only DIMM_B2, everything else cleared
+    - PSU2 had no AC after the feed B work, and CPU1_MEM1 keeps throwing correctable ECC errors; the leak, intrusion and inlet events were one-offs that cleared
+    - only CPU1_MEM1, everything else cleared
     - the inlet temperature sensor and PSU2
   answer: 2
 hints:
@@ -56,7 +56,8 @@ debrief: |
 
   Two things never cleared. PSU2 "Power Supply AC lost" since the feed B
   work: Vin 0 V, Redundancy Lost. The cord didn't go back in. That's a
-  hot-swap reseat, no downtime. And DIMM_B2 has been logging Correctable ECC
-  since Friday night, until the BIOS hit its logging limit. That DIMM is on
-  its way out. Replacing it needs the host off, so plan one short outage,
-  after the PSU is back so you're not running on one supply.
+  hot-swap reseat, no downtime. And CPU1_MEM1 has been logging Correctable
+  ECC since Friday night, until the BIOS hit its logging limit. That memory
+  is on its way out, and it's soldered, so the part is CPU1_MODULE. Replacing
+  it needs the host off, so plan one short outage, after the PSU is back so
+  you're not running on one supply.

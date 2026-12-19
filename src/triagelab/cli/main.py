@@ -185,15 +185,20 @@ _POWER = {
 
 @app.command()
 def power(
-    action: Annotated[str, typer.Argument(help=f"status or one of: {', '.join(_POWER)}")],
+    action: Annotated[str, typer.Argument(help=f"status, ac-cycle or one of: {', '.join(_POWER)}")],
 ) -> None:
     """Control host power (like pressing the buttons on the front of the server)."""
     if action == "status":
         with _session(audit=False) as ses:
             console.print(f"Host power is {ses.node.system.power_state.value}")
         return
+    if action == "ac-cycle":
+        with _session() as ses:
+            _done(ses.record(actions.ac_cycle(ses.tx, ses.node, ses.now)))
+        return
     if action not in _POWER:
-        err.print(f"[red]Unknown power action[/red] {action!r}. Use one of: {', '.join(_POWER)}")
+        choices = ", ".join(["status", *_POWER, "ac-cycle"])
+        err.print(f"[red]Unknown power action[/red] {action!r}. Use one of: {choices}")
         raise typer.Exit(code=2)
     with _session() as ses:
         _done(ses.record(actions.reset_system(ses.tx, ses.node, ses.now, _POWER[action])))
@@ -501,6 +506,7 @@ CHEAT_SHEET = """\
   lab power on | off           power button (off = clean shutdown)
   lab power force-off          hold the power button
   lab power cycle | restart    off and on again / reset button
+  lab power ac-cycle           pull both power cords, wait, plug back in (BMC too)
   lab bmc reset                reboot the BMC (host stays up)
   lab hw parts                 every part, what's on it, and if it's hot-swap
   lab hw reseat PART           pull it out, push it back in (bad contact)
@@ -527,7 +533,7 @@ CHEAT_SHEET = """\
   efibootmgr -v                boot entries and boot order
   lsblk / nvme list            disks the kernel can see
   nvme smart-log /dev/nvme0    drive health
-  edac-util -v                 memory errors per DIMM since this boot
+  edac-util -v                 memory errors per location since this boot
   ipmitool sel elist           the BMC's event log, from the host side
   reboot / poweroff
   During POST: F2 or s = Setup, F11 or b = Boot Manager (UEFI shell is in there)

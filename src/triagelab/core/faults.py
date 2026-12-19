@@ -12,7 +12,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from triagelab.core.hwerrors import module_of
 from triagelab.core.models import Fault, NodeState
+
+# pulling both power cords for a minute: the board drains and retrains memory
+AC_CYCLE_FIX = "ac-cycle:NODE"
 
 
 class FaultError(ValueError):
@@ -60,10 +64,10 @@ def _leak_sensor(node: NodeState, target: str) -> str:
     return target
 
 
-def _dimm(node: NodeState, target: str) -> str:
-    dimms = [d.slot for d in node.system.dimms]
-    if target not in dimms:
-        raise FaultError(f"unknown DIMM {target!r}, expected one of {dimms}")
+def _mem(node: NodeState, target: str) -> str:
+    locs = [m.loc for m in node.system.memory]
+    if target not in locs:
+        raise FaultError(f"unknown memory location {target!r}, expected one of {locs}")
     return target
 
 
@@ -171,12 +175,12 @@ FAULT_TYPES: dict[str, FaultType] = {
             fixes=lambda n, t: [f"reseat:{t}", f"replace:{t}"],
         ),
         FaultType(
-            "dimm_ecc_errors",
-            "DIMM throws correctable ECC errors; with escalate_after_s set, a fatal "
+            "mem_ecc_errors",
+            "soldered memory throws correctable ECC errors; with escalate_after_s set, a fatal "
             "uncorrectable error later crashes and resets the host",
             defaults={"rate_per_min": 4.0, "escalate_after_s": 0},
-            check_target=_dimm,
-            fixes=lambda n, t: [f"replace:{t}"],
+            check_target=_mem,
+            fixes=lambda n, t: [f"replace:{module_of(t)}"],
         ),
         FaultType(
             "nvme_drop",
@@ -211,17 +215,19 @@ FAULT_TYPES: dict[str, FaultType] = {
             fixes=lambda n, t: ["replace:CMOS_BATTERY"],
         ),
         FaultType(
-            "psu_fan_fail",
-            "PSU fan stops: PSU temperature climbs until the PSU shuts itself down",
-            defaults={"rise_c": 48.0, "tau_s": 900.0, "trip_c": 75.0},
+            "psu_output_fail",
+            "PSU output stage is failing: 12 V output sags, predictive failure, then the PSU "
+            "shuts itself down on output undervoltage. AC input stays fine",
+            defaults={"sag_v": 0.9, "tau_s": 900.0, "warn_v": 11.8, "trip_v": 11.4},
             check_target=_psu,
             fixes=lambda n, t: [f"replace:{t}"],
         ),
         FaultType(
-            "dimm_training_failure",
-            "DIMM fails memory training, POST hangs on the next boot",
-            check_target=_dimm,
-            fixes=lambda n, t: [f"reseat:{t}", f"replace:{t}"],
+            "mem_training_failure",
+            "memory fails training, POST hangs on the next boot. A full AC power cycle "
+            "retrains from scratch; if that doesn't take, the compute module is bad",
+            check_target=_mem,
+            fixes=lambda n, t: [AC_CYCLE_FIX, f"replace:{module_of(t)}"],
         ),
     ]
 }

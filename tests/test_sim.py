@@ -230,8 +230,8 @@ def test_pcie_reseat(node_store, clk):
 # POST stall
 
 
-def test_dimm_failure_stalls_next_boot(node_store, clk):
-    inject(node_store, "dimm_training_failure", "DIMM_B2")
+def test_memory_training_failure_stalls_next_boot(node_store, clk):
+    inject(node_store, "mem_training_failure", "CPU1_MEM1")
     assert view(node_store).host_up  # running OS isn't affected
     act(node_store, actions.reset_system, ResetType.FORCE_RESTART)
     clk.advance(120)
@@ -240,7 +240,7 @@ def test_dimm_failure_stalls_next_boot(node_store, clk):
     assert v.boot_progress is BootProgress.MEMORY_INIT
     assert v.post_code == POST_CODE_MEM_TRAINING_FAIL
     sel = log_text(node_store, LogName.SEL)
-    assert "Memory: DIMM_B2 training failure, slot disabled" in sel
+    assert "Memory: CPU1_MEM1 training failure, channel disabled" in sel
     # graceful shutdown can't work without an OS
     try:
         act(node_store, actions.reset_system, ResetType.GRACEFUL_SHUTDOWN)
@@ -248,7 +248,8 @@ def test_dimm_failure_stalls_next_boot(node_store, clk):
     except ActionError:
         pass
     act(node_store, actions.reset_system, ResetType.FORCE_OFF)
-    act(node_store, actions.hw, "reseat", "DIMM_B2")
+    act(node_store, actions.ac_cycle)  # soldered: nothing to reseat, retrain instead
+    clk.advance(120)  # cords back in after a minute, then the BMC boots
     act(node_store, actions.reset_system, ResetType.ON)
     clk.advance(60)
     assert view(node_store).host_up
@@ -282,7 +283,7 @@ def test_clear_sel_leaves_marker_and_audit(node_store):
 
 
 def test_unsafe_attempt_is_audited(node_store):
-    act(node_store, actions.hw, "reseat", "DIMM_A1")
+    act(node_store, actions.hw, "replace", "CPU0_MODULE")
     with session(node_store) as s:
         assert any(c == "unsafe" for _, c, _ in s.tx.list_audit())
         assert s.node.system.power_state is PowerState.ON
@@ -309,7 +310,7 @@ def test_derive_does_not_touch_the_saved_node(node_store, clk):
 
     with session(node_store) as s:
         faults.inject(s.node, "pcie_link_degrade", "SLOT2", s.now, {"width": 8})
-        faults.inject(s.node, "dimm_training_failure", "DIMM_A1", s.now)
+        faults.inject(s.node, "mem_training_failure", "CPU0_MEM0", s.now)
         before = s.node.model_dump()
         clk.advance(600)
         v = derive(s.node, clk())

@@ -12,33 +12,36 @@ brief: |
 elapsed: 9h
 events:
   - at: 1h
-    fault: {type: dimm_ecc_errors, target: DIMM_A3, params: {rate_per_min: 3, escalate_after_s: 15000}}
+    fault: {type: mem_ecc_errors, target: CPU0_MEM2, params: {rate_per_min: 3, escalate_after_s: 15000}}
 evidence: [sel]
 root_cause:
   choices:
     - the OS crashed because of a kernel bug
     - a power glitch reset the node
-    - DIMM_A3 was throwing correctable ECC errors for hours, then hit an uncorrectable error that crashed the host
+    - CPU0_MEM2 was throwing correctable ECC errors for hours, then hit an uncorrectable error that crashed the host
     - the BMC rebooted the host for no reason
   answer: 3
 hints:
   - The host's own dmesg starts fresh at every boot. Where would the reason for a crash survive the reboot?
   - "ipmitool sel elist on the BMC: what happened right before the reset, and what was happening for hours before that?"
   - "On the host: edac-util -v and dmesg. The early boot messages include a record the firmware saved from the crash."
-  - Correctable errors that keep coming mean the DIMM is going bad. Reseating doesn't fix bad memory cells.
+  - Correctable errors that keep coming mean that memory is going bad. It's soldered, so what's the part you can actually replace? lab hw parts.
+prefer: [replace:CPU0_MODULE]
 debrief: |
-  For hours before the crash, DIMM_A3 logged correctable ECC errors: SEL
+  For hours before the crash, CPU0_MEM2 logged correctable ECC errors: SEL
   "Correctable ECC" events until the BIOS gave up logging them ("logging limit
   reached"). Then came one error ECC couldn't fix: SEL "Uncorrectable ECC" on
-  DIMM_A3, "OS Critical Stop: Run-time critical stop" (kernel panic on a fatal
-  machine check), and "Watchdog 2: Hard reset" when the BMC's watchdog reset
-  the hung host.
+  CPU0_MEM2, "OS Critical Stop: Run-time critical stop" (kernel panic on a
+  fatal machine check), and "Watchdog 2: Hard reset" when the BMC's watchdog
+  reset the hung host.
 
   The host's dmesg from before the crash is gone, but two things survive.
   The SEL on the BMC. And the BERT record: firmware hands the next kernel the
   error from the previous boot, which is why this boot's dmesg starts with
   "BERT: Error records from previous boot ... multi-bit ECC". It's also still
   throwing correctable errors now (edac-util, EDAC lines in dmesg), so it will
-  crash again. EDAC names it CPU_SrcID#0 Chan#2, which is CPU0 channel 2 =
-  DIMM_A3 (lab hw parts shows the mapping). Replace it. Reseating won't help:
-  the bad cells are on the DIMM.
+  crash again.
+
+  The memory is soldered on CPU0's compute module, so the fix is the whole
+  module: lab hw replace CPU0_MODULE with the host off. An AC cycle doesn't
+  help here: retraining doesn't fix cells that are going bad.
