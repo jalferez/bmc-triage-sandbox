@@ -56,7 +56,17 @@ First time? Start with `lab scenario start first-ticket` and [TUTORIAL.md](TUTOR
 | `lab scenario commands` | Cheat sheet of every command you can use on a ticket |
 | `lab scenario hint` | Next hint (5 points each) |
 | `lab scenario submit [--cause N] [--force]` | Close the ticket: pick the root cause and get graded |
-| `lab scenario abandon [-y]` | Give up and see the answer. The node stays broken so you can look around |
+| `lab scenario abandon [-y]` | Give up and see the answer. The node stays broken so you can look around. In a skills test: skip the ticket (0 points) |
+
+Progress and skills tests (see [SCENARIOS.md](SCENARIOS.md#skills-tests-and-progress)):
+
+| Command | What it does |
+|---|---|
+| `lab progress` | Every ticket you've tried, skills covered, what keeps costing you points, past skills tests |
+| `lab progress --clear` | Forget all of that |
+| `lab test start [--tier hard\|medium\|all] [--count N] [--seed N] [-y]` | Timed run of tickets back to back. No hints, every minute over par costs 2 points |
+| `lab test status` | Which ticket you're on, time against par |
+| `lab test abandon [-y]` | End the test now, tickets not done score 0 |
 
 Dev commands (these show the answers, use them to build your own practice.
 During a scenario they ask first and cost 25 points):
@@ -72,7 +82,8 @@ During a scenario they ask first and cost 25 points):
 
 Parts for `lab hw`: `SLOT1`-`SLOT3`, `DIMM_A1`-`DIMM_B4`, `PSU1`-`PSU2`
 (hot-swap), `FRONT_IO_BOARD`, `RISER1`, and the liquid cooling parts:
-`CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`, `LEAK_HARNESS`.
+`CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`, `LEAK_HARNESS`,
+and `CMOS_BATTERY` (the coin cell that keeps BIOS settings and the clock).
 Anything that isn't hot-swap is refused while the host is on, and the attempt
 is recorded.
 
@@ -481,6 +492,10 @@ See [post-codes.md](post-codes.md).
 | `dimm_ecc_errors` | `DIMM_A1`-`DIMM_B4` | Correctable ECC errors: EDAC lines in dmesg, `edac-util` counts, SEL "Correctable ECC" until "logging limit reached". `-p rate_per_min=N`. With `-p escalate_after_s=N` an uncorrectable error later crashes the host (MCE panic, SEL Uncorrectable ECC, OS Critical Stop, watchdog hard reset, BERT record on the next boot). Fix: replace |
 | `nvme_drop` | `SLOT1` | `-p drop_after_s=N` (default 1800) after every boot the drive stops answering: nvme timeouts, CSTS=0xffffffff, disk gone, ext4 remounts read-only, `lspci` shows rev ff, root port link down. A reboot brings it back until next time. Fix: reseat or replace (host off) |
 | `dimm_training_failure` | `DIMM_A1`-`DIMM_B4` | Next boot halts at memory training (POST 0x2E), SEL memory event, host tools unavailable. Fix: reseat or replace (host off) |
+| `sensor_stuck` | an I2C sensor id, e.g. `riser1_temp` (`lab debug state chassis` lists them) | The reading freezes at `-p value=N` (default: whatever it reads now), no jitter at all. With `-p chip_ok=true` the chip itself is fine and `i2cget` shows the real value, which points at the BMC, not the hardware. Fix: replace the part the chip is on (a firmware bug that causes this goes away with the update that fixes it) |
+| `pcie_fatal` | `SLOT1`-`SLOT3` | `-p crash_after_s=N` (default 1200) after every boot: AER fatal error in dmesg, SEL "Bus Fatal Error", OS stop, watchdog reset, BERT record on the next boot. `-p part=RISER1` puts the real fault on the riser, so swapping the card doesn't help. Fix: replace the slot's card, or `RISER1` (host off) |
+| `cmos_battery` | `CMOS_BATTERY` | VBAT reads low (`-p volts=2.31`). Nothing else until the box loses AC: then the BIOS loads defaults ("CMOS checksum error" in POST), the clock resets to 2025-01-01 and the boot order is lost. Fix: replace the battery, then put the settings back |
+| `psu_fan_fail` | `PSU1`, `PSU2` | PSU fan reads 0 RPM, PSU temp climbs (`rise_c`, `tau_s`), Predictive Failure, then the PSU shuts down at `trip_c`. The other PSU carries the load. Fix: replace the PSU (hot-swap) |
 
 Examples:
 
@@ -567,10 +582,10 @@ Programs on the disks:
 
 ## 9. What is not simulated
 
-- Redfish API (coming next)
-- AC power loss (restore policy is stored but nothing pulls the plug yet)
+- Multipart firmware push (updates come from `fwrepo.lab` by URL)
+- More than one node: it's a single box, not a rack
 - The rack side of the coolant loop (CDU, pumps): the node only sees what
   arrives at its quick disconnects
 - A full-screen UEFI editor: `edit` is line based
-- I2C muxes, IPMB to other controllers, firmware updates
+- I2C muxes, IPMB to other controllers
 - Vendor specific ipmitool command sets (see section 4)

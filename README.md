@@ -26,6 +26,15 @@ Works on **Linux**, **macOS** and **Windows through WSL**. You need Python 3.11+
 On WSL, clone into your Linux home (`~`), not `/mnt/c/...`. The database
 doesn't like the Windows filesystem.
 
+Just want to use it? One command with [pipx](https://pipx.pypa.io)
+(`brew install pipx` or `sudo apt install pipx`):
+
+```bash
+pipx install git+https://github.com/jalferez/bmc-triage-sandbox.git
+```
+
+Want to change it? Clone it:
+
 ```bash
 git clone https://github.com/jalferez/bmc-triage-sandbox.git
 cd bmc-triage-sandbox
@@ -90,7 +99,7 @@ at any point.
 ```bash
 lab scenario start first-ticket    # guided, walks you through every command
 lab scenario commands              # cheat sheet
-lab scenario list                  # the other ten tickets
+lab scenario list                  # twenty tickets, easy to expert
 ```
 
 You read the ticket, dig through the consoles, fix it with `lab power` and
@@ -98,16 +107,26 @@ You read the ticket, dig through the consoles, fix it with `lab power` and
 read the SEL first, did you swap parts until something worked, did you pull a
 part with the power on. The walkthrough is in [docs/TUTORIAL.md](docs/TUTORIAL.md).
 
+## Test yourself
+
+```bash
+lab test start           # 3 hard/expert tickets back to back, 5-10 min par each
+lab progress             # every attempt, skills covered, what keeps costing you points
+```
+
+No hints in a test, and going over par costs points. Details in
+[docs/SCENARIOS.md](docs/SCENARIOS.md#skills-tests-and-progress).
+
 ## What's simulated
 
 | Area | What you get |
 |---|---|
-| BMC | `ipmitool` (sdr, sel, fru, chassis, lan, user, sol, raw, ...), `journalctl`, I2C tools, Redfish over `curl` |
+| BMC | `ipmitool` (sdr, sel, fru, chassis, lan, user, sol, raw, ...), `journalctl`, I2C tools, Redfish over `curl` (including UpdateService and EventService) |
 | Host | `lspci`, `dmesg`, `efibootmgr`, `lsblk`, `nvme`, `edac-util`, in-band `ipmitool` |
-| Firmware | POST codes, Setup, Boot Manager, a UEFI shell, network boot |
+| Firmware | POST codes, Setup, Boot Manager, a UEFI shell, network boot. Version history, a firmware repo with release notes, updates through Redfish (BMC, BIOS, PSU, NIC, NVMe) |
 | Cooling | cold plates, manifold, quick disconnects, coolant flow/pressure/temps, six leak sensors, leak power-off |
 | Hardware | 40 analog sensors, PMBus PSUs, FRU EEPROMs, DIMM SPD, six I2C buses |
-| Faults | degraded PCIe link, dead I2C chip, low coolant flow, leak, bad leak cable, DIMM training failure, PSU AC loss, ECC errors that end in a crash, NVMe dropping off the bus |
+| Faults | degraded PCIe link, fatal PCIe errors, dead I2C chip, stuck sensor, low coolant flow, leak, bad leak cable, DIMM training failure, ECC errors that end in a crash, PSU AC loss, PSU fan failure, dead CMOS battery, NVMe dropping off the bus, BMC network misconfig, firmware with known bugs |
 
 Everything reads from one node, so `ipmitool`, Redfish and the host always
 agree. Time only moves when you run a command: each command replays what
@@ -119,8 +138,8 @@ happened since the last one.
 |---|---|
 | [TUTORIAL.md](docs/TUTORIAL.md) | First ticket, step by step |
 | [COMMANDS.md](docs/COMMANDS.md) | Every command, the hardware map, injecting faults by hand |
-| [SCENARIOS.md](docs/SCENARIOS.md) | The tickets, how grading works, writing your own |
-| [REDFISH.md](docs/REDFISH.md) | Redfish with curl from the BMC |
+| [SCENARIOS.md](docs/SCENARIOS.md) | The tickets, grading, skills tests, writing your own |
+| [REDFISH.md](docs/REDFISH.md) | Redfish with curl from the BMC, firmware updates, event subscriptions |
 | [UEFI.md](docs/UEFI.md) | Setup, Boot Manager and the UEFI shell |
 
 ## Development

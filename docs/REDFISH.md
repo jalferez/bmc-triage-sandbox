@@ -90,7 +90,13 @@ The examples below use those two.
 │   ├── NetworkProtocol, EthernetInterfaces/eth0
 │   ├── LogServices/SEL/Entries            the System Event Log
 │   ├── LogServices/Journal/Entries        BMC daemon events
+│   ├── LogServices/UpdateHistory/Entries  every firmware change, oldest first
 │   └── Actions/Manager.Reset              POST: reboot the BMC
+├── UpdateService                         firmware
+│   ├── FirmwareInventory/BMC, BIOS, PSU1, PSU2, NIC, NVME
+│   └── Actions/UpdateService.SimpleUpdate POST: flash an image
+├── TaskService/Tasks/<id>                 progress of a running update
+├── EventService/Subscriptions            push alerts to a monitoring box
 ├── SessionService/Sessions               log in once, get a token
 └── AccountService/Accounts               BMC users
 ```
@@ -289,6 +295,77 @@ You're on the BMC you just rebooted, so your session drops with it. Wait
 about 30 seconds and `lab console bmc` again. The host keeps running the whole
 time.
 
+### 9. Firmware: what's running, what's out there, update one
+
+There's a firmware repo on the management network at `fwrepo.lab`. It's
+plain http, the same as most internal mirrors:
+
+```bash
+curl http://fwrepo.lab/                       # every family and its latest release
+curl http://fwrepo.lab/nic/                   # images for one family
+curl http://fwrepo.lab/nic/RELEASE-NOTES.txt  # read these before you flash anything
+```
+
+What the box is running, and what was flashed before you got there:
+
+```bash
+rf $RF/UpdateService/FirmwareInventory
+rf $RF/UpdateService/FirmwareInventory/BIOS
+rf $RF/Managers/1/LogServices/UpdateHistory/Entries
+```
+
+Flash one. The BMC pulls the image from the repo itself:
+
+```bash
+rf -i -X POST $RF/UpdateService/Actions/UpdateService.SimpleUpdate \
+   -H 'Content-Type: application/json' \
+   -d '{"ImageURI": "http://fwrepo.lab/nic/nx100-22.36.1.bin"}'
+```
+
+```
+HTTP/1.1 202 Accepted
+Location: /redfish/v1/TaskService/Tasks/1
+...
+    "Name": "Firmware update: NIC to 22.36.1",
+    "TaskState": "Running",
+    "PercentComplete": 0,
+```
+
+Then watch the task: `rf $RF/TaskService/Tasks/1`. It downloads, flashes,
+and then it depends on the part:
+
+| Part | After the flash |
+|---|---|
+| BMC | The BMC reboots on its own (your console drops), then it's running the new version |
+| BIOS, NIC, NVME | Staged. The inventory shows a `-Staged` item until the host reboots |
+| PSU1, PSU2 | Applied right away. Pass `Targets` to say which one, and only one at a time |
+
+A PSU image needs `"Targets": ["/redfish/v1/UpdateService/FirmwareInventory/PSU1"]`.
+The BMC refuses to update a PSU while the other one isn't carrying the load
+(409), since the host would lose power. Every change lands in UpdateHistory
+and in the SEL as a `Version Change` event, so the next person can see what
+you did.
+
+A newer release isn't always better. Read the notes.
+
+### 10. Push alerts to the monitoring box
+
+`mon01.lab` (192.0.2.50) collects Redfish events. Subscribe it, and every
+Warning or Critical SEL entry gets pushed to it:
+
+```bash
+rf -i -X POST $RF/EventService/Subscriptions -H 'Content-Type: application/json' \
+   -d '{"Destination": "https://mon01.lab/redfish/events", "Context": "noc"}'
+rf -X POST $RF/EventService/Actions/EventService.SubmitTestEvent \
+   -H 'Content-Type: application/json' -d '{"Message": "hello from the lab"}'
+curl http://mon01.lab/events       # what the monitoring box got, one event per line
+```
+
+`rf $RF/EventService/Subscriptions` lists them and `rf -X DELETE` on one
+removes it. A Destination that isn't the monitoring box is accepted, but
+nothing arrives there, the same as a typo in a real subscription. The BMC
+takes four subscriptions at most.
+
 ## Using it on a ticket
 
 Everything you read through Redfish counts as evidence for the grader, the
@@ -302,6 +379,8 @@ same as the matching tool:
 | `.../PCIeDevices...` | `pcie` (like `lspci`) |
 | `.../Storage...` | `firmware` (like `lsblk`) |
 | `/redfish/v1/Systems/1`, `/redfish/v1/Chassis/1` | `chassis` (like `ipmitool chassis status`) |
+| `UpdateService...`, `TaskService...`, `.../LogServices/UpdateHistory...` | `updates` (like `ipmitool mc info`) |
+| `.../EthernetInterfaces...` | `lan` (like `ipmitool lan print`) |
 
 It cuts both ways: POSTing `LogService.ClearLog` before you've read the SEL
 costs the same 15 points as `ipmitool sel clear`.
@@ -317,14 +396,17 @@ Where to look for the built-in scenarios (no spoilers on the cause):
 | psu-redundancy | `Chassis/1/PowerSubsystem/PowerSupplies/PSU1` and `PSU2`: `LineInputStatus` |
 | nvme-readonly | `Systems/1/Storage/1/Drives/0` and `Systems/1/PCIeDevices/SLOT1/PCIeFunctions/0` |
 | no-boot | `Systems/1`: `BootProgress`, `Boot.BootOrder` |
+| bmc-fw-regression, nvme-fw, bios-update-defaults | `UpdateService/FirmwareInventory`, `LogServices/UpdateHistory/Entries`, then the release notes |
+| bmc-vlan | `Managers/1/EthernetInterfaces/eth0` (if you can reach it at all) |
+| psu-fan | `Chassis/1/PowerSubsystem/PowerSupplies/PSU2` and its `/Metrics` |
 
 Hands-on work (`lab hw reseat`, `lab hw replace`) still happens at the rack,
 in your normal terminal.
 
 ## What's not there
 
-No event subscriptions (`EventService`), no firmware update
-(`UpdateService`), no virtual media, no OEM sections. One system, one chassis,
+No virtual media, no OEM sections, no multipart firmware push (images come
+from the repo over `ImageURI`). One system, one chassis,
 one manager, all with Id `1`.
 
 ## Errors you'll see
@@ -337,7 +419,7 @@ one manager, all with Id `1`.
 | 401 | `NoValidSession` | no login, wrong password, dead token |
 | 403 | `InsufficientPrivilege` | your role can't do that |
 | 404 | `ResourceNotFound` | no such path or id |
-| 409 | `OperationNotAllowed` | can't do that right now (already off, leak lockout...) |
+| 409 | `OperationNotAllowed` | can't do that right now (already off, leak lockout, update already running...) |
 
 And from curl itself, before the BMC sees anything:
 

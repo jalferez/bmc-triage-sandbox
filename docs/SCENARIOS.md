@@ -12,6 +12,7 @@ first-ticket`). It walks you through one ticket using every command below.
 - [Your toolbox: every command you can use](#your-toolbox)
 - [The scenarios](#the-scenarios)
 - [How grading works](#how-grading-works)
+- [Skills tests and progress](#skills-tests-and-progress)
 - [Writing your own](#writing-your-own)
 
 ## Playing
@@ -52,7 +53,8 @@ happened. If the host is still booting when you submit, it tells you to wait.
 `abandon` shows the answer but leaves the node broken, so you can go back and
 see what the clues looked like now that you know.
 
-Your best and last score for each scenario are kept, even across `lab reset`.
+Your scores, every attempt and your skills tests are kept, even across
+`lab reset`. `lab progress` shows them.
 
 ## Your toolbox
 
@@ -72,6 +74,8 @@ is [COMMANDS.md](COMMANDS.md).
 | `lab scenario submit` | Done: answer the root cause question and get graded |
 | `lab scenario abandon` | Give up and see the answer |
 | `lab status` | Host power, boot progress, POST code, BMC state |
+| `lab progress` | Your history: tickets, skills, what keeps costing you points |
+| `lab test start` | Timed skills test, harder tickets back to back |
 
 ### In your terminal: your hands at the rack
 
@@ -94,7 +98,8 @@ Only PSUs are hot-swap. For anything else, `lab power off` and check
 The parts: `SLOT1` (NVMe), `SLOT2` (network card), `SLOT3` (RAID card),
 `DIMM_A1`-`DIMM_B4`, `PSU1`, `PSU2`, `FRONT_IO_BOARD`, `RISER1`, and the
 cooling parts `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`,
-`LEAK_HARNESS`.
+`LEAK_HARNESS`, and `CMOS_BATTERY`. A PSU fan is part of the PSU, so it comes
+with a new PSU.
 
 ### Inside the BMC (`lab console bmc`, login `admin` / `admin`)
 
@@ -110,6 +115,9 @@ cooling parts `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD`,
 | `i2cdetect -y BUS` | Which chips answer on an I2C bus (`--` means nothing answered) |
 | `i2cget -y BUS ADDR REG` / `i2cdump -y BUS ADDR` | Read a chip's registers |
 | `ipmitool fru print` | Part numbers and serials |
+| `ipmitool mc info` | BMC firmware version |
+| `ipmitool lan print 1` | BMC IP, gateway, VLAN |
+| `curl http://fwrepo.lab/` | The firmware repo: images and release notes |
 | `reboot` | Reboot the BMC |
 
 Type `exit` (or Ctrl+D) to leave.
@@ -146,6 +154,9 @@ evidence the same way the tools do (see the table under grading):
 | `Systems/1/PCIeDevices/<slot>` | `lspci -vv` link width |
 | `Systems/1/Memory/<slot>/MemoryMetrics` | `edac-util -v` |
 | `Systems/1/Actions/ComputerSystem.Reset` (POST) | `ipmitool chassis power ...` |
+| `UpdateService/FirmwareInventory` | every firmware version on the box |
+| `Managers/1/LogServices/UpdateHistory/Entries` | who flashed what, and when |
+| `UpdateService/Actions/UpdateService.SimpleUpdate` (POST) | flashing a new image |
 
 Full walkthrough: [REDFISH.md](REDFISH.md).
 
@@ -162,21 +173,39 @@ In the UEFI shell: `map`, `fs0:`, `ls`, `cp`, `bcfg boot dump -v`, `pci`,
 
 ## The scenarios
 
-| Name | Difficulty | Ticket |
-|---|---|---|
-| `first-ticket` | tutorial | Walkthrough, follow [TUTORIAL.md](TUTORIAL.md) |
-| `nic-x8` | easy | NIC slow after a drive swap |
-| `leak-overnight` | easy | Node powered off overnight |
-| `false-leak` | medium | Leak alarm, but the tray is dry |
-| `inlet-sensor` | medium | CPUs capped, nothing is hot |
-| `dimm-train` | medium | Stuck in POST after patching |
-| `no-boot` | hard | Host keeps landing in the UEFI shell |
-| `warm-cpu1` | hard | CPU1 runs hot, CPU0 is fine |
-| `psu-redundancy` | easy | Yellow light, nothing's down |
-| `ecc-reboot` | medium | Rebooted itself overnight |
-| `nvme-readonly` | medium | Read-only file system, again |
+| Name | Tier | Par | Ticket |
+|---|---|---|---|
+| `first-ticket` | tutorial | 15m | Walkthrough, follow [TUTORIAL.md](TUTORIAL.md) |
+| `nic-x8` | easy | 5m | NIC slow after a drive swap |
+| `leak-overnight` | easy | 5m | Node powered off overnight |
+| `psu-redundancy` | easy | 5m | Yellow light, nothing's down |
+| `false-leak` | medium | 8m | Leak alarm, but the tray is dry |
+| `inlet-sensor` | medium | 8m | CPUs capped, nothing is hot |
+| `dimm-train` | medium | 8m | Stuck in POST after patching |
+| `ecc-reboot` | medium | 8m | Rebooted itself overnight |
+| `nvme-readonly` | medium | 8m | Read-only file system, again |
+| `cmos-battery` | medium | 8m | Didn't come back after the power work |
+| `bios-update-defaults` | medium | 8m | BIOS update, then a shell prompt |
+| `psu-fan` | medium | 8m | Redundancy lost, cord looks fine |
+| `bmc-vlan` | medium | 6m | BMC fell off the network |
+| `stuck-sensor` | medium | 8m | A temperature that never moves |
+| `no-boot` | hard | 10m | Host keeps landing in the UEFI shell |
+| `warm-cpu1` | hard | 10m | CPU1 runs hot, CPU0 is fine |
+| `bmc-fw-regression` | hard | 10m | Slow since the BMC update |
+| `pcie-fatal-riser` | hard | 10m | Rebooting every twenty minutes, again |
+| `nvme-fw` | hard | 10m | Read-only again, new drive and all |
+| `weekend-alerts` | expert | 10m | A weekend's worth of alerts |
+| `row-power-work` | expert | 10m | After the row power work |
 
-The last three follow failures that show up in data centers all the time. The
+Par is how long the ticket should take someone who knows what they're doing.
+In practice it's just shown next to your time. In a skills test, going over
+costs points.
+
+Expert tickets have more than one thing going on, and some of what's in the
+logs has nothing to do with the problem. Part of the job is telling those
+apart.
+
+Most of them follow failures that show up in data centers all the time. The
 logs use the same messages and formats the Linux kernel, nvme-cli, edac-util,
 PMBus and IPMI really produce (same error codes, same sequence of events), so
 what you learn reading them carries over to a real box. All serials,
@@ -206,6 +235,7 @@ You start at 100.
 | Used `lab fault` or `lab debug` during the scenario | -25 |
 | Each hint | -5 (0 in the tutorial) |
 | Wrong root cause | -15 |
+| Skills test only: each minute over par | -2 (up to 20) |
 
 "Evidence" depends on the scenario. A leak ticket wants you to read the SEL
 and look at the sensors before you start pulling parts, a slow NIC wants you
@@ -221,6 +251,9 @@ to look at the PCIe link. What counts for each kind:
 | `i2c` | `i2cdetect`, `i2cget`, `i2cdump` |
 | `firmware` | `efibootmgr`, `lsblk`, opening Setup or the Boot Manager, any UEFI shell command |
 | `chassis` | `ipmitool chassis ...`, `ipmitool power ...` |
+| `updates` | `ipmitool mc info`, Redfish `UpdateService`, `TaskService` or `UpdateHistory` |
+| `notes` | `curl` of a `RELEASE-NOTES.txt` on `fwrepo.lab` |
+| `lan` | `ipmitool lan print`, Redfish `EthernetInterfaces` |
 
 Redfish reads count too: the SEL entries for `sel`, `Sensors` /
 `PowerSubsystem` / `ThermalSubsystem` for `sensors`, `PCIeDevices` for `pcie`,
@@ -229,6 +262,44 @@ Redfish reads count too: the SEL entries for `sel`, `Sensors` /
 
 The verdict at the top: 90 and up is a clean fix, 70 and up is fixed with some
 mess, anything lower is fixed the hard way. Not fixed is not fixed.
+
+## Skills tests and progress
+
+A skills test is a timed run of harder tickets, back to back, the way a
+practical interview or an on-call shift goes.
+
+```bash
+lab test start                     # 3 tickets from hard + expert
+lab test start --tier medium       # medium + hard
+lab test start --count 4 --seed 7  # same seed, same tickets
+lab test status                    # which ticket, how long you've been on it
+lab test abandon                   # end it, unfinished tickets score 0
+```
+
+Each ticket is 5 to 10 minutes of par. The tickets are picked to cover as
+many skills as possible, easier ones first. The rules:
+
+- No hints, and no `lab fault` / `lab debug` / spoiler commands.
+- `lab scenario submit` grades the ticket and starts the next one.
+  `lab scenario abandon` skips it for 0.
+- Every minute over par costs 2 points, up to 20 per ticket.
+- You pass with an average of 70 or more and every ticket fixed.
+
+At the end you get a report per ticket and per skill. `lab reset` in the
+middle ends the test.
+
+`lab progress` shows everything you've done so far:
+
+- **Tickets**: tries, best, last, average time against par.
+- **Skills**: how many tickets you've touched for each skill and your
+  average best score. The skills are `logs`, `sensors`, `power`, `cooling`,
+  `memory`, `pcie`, `storage`, `boot`, `firmware`, `network`, `i2c`,
+  `redfish` and `judgment`.
+- **What cost you points**: the habits that show up the most over your last
+  20 attempts, like skipping the SEL or swapping parts.
+- **Skills tests**: every test, its scores and pass or fail.
+
+`lab progress --clear` forgets all of it.
 
 ## Writing your own
 
@@ -243,7 +314,9 @@ Example with every field:
 ```yaml
 id: slot3-slow                 # used for scores
 title: RAID card slow
-difficulty: easy               # just a label
+difficulty: easy               # tutorial, easy, medium, hard, expert
+par: 5m                        # how long it should take (default by tier)
+skills: [pcie, logs]           # see lab progress for the list
 brief: |
   TICKET 9001  node01  P3
   Backups on node01 take twice as long since Tuesday.
@@ -257,10 +330,23 @@ events:                        # what happens, in time order (at = time after th
     power: "on"
   # - at: 1m
   #   delete: 'fs0:\EFI\sandbox\shimx64.efi'   # remove a file from the ESP
+  # - at: 2h
+  #   firmware: {component: BMC, version: 1.5.0-sandbox}   # a real update, BMC reboots
+  # - at: 3h
+  #   ac: lost                   # facility power, then "restored"
+  # - at: 4h
+  #   hw: replace:SLOT1          # work someone did before you got there
+  # - at: 5h
+  #   sel: {message: Chassis intrusion, sensor: Intrusion, severity: Warning}
+  # - at: 5h
+  #   journal: {unit: sbx-fand, message: fan table reloaded}
+  # - at: 6h
+  #   bmc_lan: {vlan_id: 42}     # ip_address, netmask, gateway, vlan_id, ip_source
 evidence: [pcie, dmesg]        # what they should look at before touching parts
 prefer: [reseat:SLOT3]         # the cheap correct fix, optional
 checks: [faults, host_os]      # what "fixed" means, this is the default
-                               # (faults, host_os, boots)
+                               # (faults, host_os, boots, bmc_lan)
+# expect_firmware: {BIOS: SBX-BIOS 2.4.0}   # fixed only if this is what's running
 root_cause:
   question: What was the root cause?
   choices:
@@ -278,17 +364,22 @@ debrief: |
 
 Notes:
 
-- Times can be numbers (seconds) or `45s`, `10m`, `8h`, `1h30m`.
+- Times can be numbers (seconds) or `45s`, `10m`, `8h`, `1h30m`, `2d`.
 - Quote `"on"` and `"off"` in yaml, otherwise yaml reads them as true/false
   (the lab handles it either way, but it reads better).
 - Fault types and targets are the same as `lab fault inject`, see
   [COMMANDS.md section 7](COMMANDS.md#7-faults-you-can-inject).
 - Long `elapsed` values are fine. The sim replays them in up to 720 steps, so
   a 9 hour story uses 45 second steps.
+- Firmware versions have to exist in `src/triagelab/data/firmware.yaml`.
+  A release there can carry a known issue (a fault that comes with it and goes
+  away with the next update), which is how the firmware tickets work.
+- `bmc_lan` checks the BMC is reachable on the management network again.
 - `boots` checks that a normal boot through BootOrder reaches an OS loader.
   Use it for boot problems so a one-time boot from the Boot Manager doesn't
   count as a fix.
 
 To add one to the built-in list, drop the file in
 `src/triagelab/data/scenarios/` and add a test for it in
-`tests/test_scenarios.py` that plays it through.
+`tests/test_scenarios.py` (or `tests/test_new_scenarios.py`) that plays it
+through.
