@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from triagelab.console.transcripts import (
     BMC_HOSTNAME,
     bmc_shutdown_lines,
@@ -558,4 +560,46 @@ def edac_util(env: Env, args: list[str]) -> int:
         print("edac-util: No errors to report.")
     else:
         print("\n".join(lines))
+    return 0
+
+
+# uname / hostname: without these the real machine's name and kernel show up
+
+
+def hostname(env: Env, args: list[str]) -> int:
+    if args and not args[0].startswith("-"):
+        print("hostname: you must be root to change the host name", file=sys.stderr)
+        return 1
+    print(env.hostname)
+    return 0
+
+
+def uname(env: Env, args: list[str]) -> int:
+    with env.session() as s:
+        release = s.node.system.os_name.split()[-1]
+    if env.ctx == "bmc":
+        release, machine, os_name = "6.6.0-sbx-bmc", "armv7l", "GNU/Linux"
+    else:
+        machine, os_name = "x86_64", "GNU/Linux"
+    fields = {
+        "s": "Linux",
+        "n": env.hostname,
+        "r": release,
+        "v": "#1 SMP",
+        "m": machine,
+        "o": os_name,
+    }
+    order = "snrvmo"
+    flags = "".join(a.lstrip("-") for a in args if a.startswith("-"))
+    if "a" in flags or "-all" in args:
+        print(" ".join(fields[k] for k in order))
+        return 0
+    long = {"--kernel-name": "s", "--nodename": "n", "--kernel-release": "r",
+            "--kernel-version": "v", "--machine": "m", "--operating-system": "o"}  # fmt: skip
+    want = {long[a] for a in args if a in long} | {c for c in flags if c in order}
+    bad = [c for c in flags if c not in order + "a"] if not any(a in long for a in args) else []
+    if bad:
+        print(f"uname: invalid option -- '{bad[0]}'", file=sys.stderr)
+        return 1
+    print(" ".join(fields[k] for k in order if k in (want or {"s"})))
     return 0

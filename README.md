@@ -72,6 +72,7 @@ log in and try:
 ipmitool sdr elist       # every sensor
 ipmitool sel elist       # event log
 curl -k -u admin:admin https://localhost/redfish/v1/Systems/1     # Redfish
+ipmitool sol activate    # jump to the host OS console (login host / host), exit comes back here
 exit                     # back to your terminal
 ```
 

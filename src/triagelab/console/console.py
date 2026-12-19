@@ -22,41 +22,14 @@ from triagelab.core.derive import BMC_REBOOT_S, FW_STOP_S
 from triagelab.core.models import PowerState
 from triagelab.core.runtime import session
 from triagelab.core.store import Store
+from triagelab.tools.__main__ import TOOLS as _TOOL_FNS
 
 # host login. The BMC login comes from its own user table (admin/admin)
 USERNAME = "host"
 PASSWORD = "host"
 
-TOOLS = {
-    "bmc": [
-        "ipmitool",
-        "i2cdetect",
-        "i2cget",
-        "i2cset",
-        "i2cdump",
-        "journalctl",
-        "curl",
-        "reboot",
-    ],
-    "host": [
-        "curl",
-        "nvme",
-        "edac-util",
-        "lspci",
-        "dmesg",
-        "ipmitool",
-        "i2cdetect",
-        "i2cget",
-        "i2cset",
-        "i2cdump",
-        "reboot",
-        "poweroff",
-        "shutdown",
-        "systemctl",
-        "efibootmgr",
-        "lsblk",
-    ],
-}
+# every tool the shims hand to python -m triagelab.tools, per console
+TOOLS = {ctx: sorted(fns) for ctx, fns in _TOOL_FNS.items()}
 
 MOTD = {
     "bmc": """
@@ -225,7 +198,7 @@ _HIDE = {
     "hwinfo", "inxi", "dmesg", "journalctl", "systemctl", "efibootmgr", "mokutil", "nvme",
     "smartctl", "edac-util", "ras-mc-ctl", "mcelog", "sensors", "ipmitool", "ipmi-sensors",
     "ipmi-sel", "i2cdetect", "i2cget", "i2cset", "i2cdump", "i2ctransfer", "fwupdmgr",
-    "curl", "wget", "reboot", "poweroff", "shutdown", "halt",
+    "curl", "wget", "reboot", "poweroff", "shutdown", "halt", "uname", "hostname",
 }  # fmt: skip
 
 

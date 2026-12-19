@@ -312,3 +312,13 @@ def test_cooling_chips_on_bus5(sh, node_store, clk):
     assert out.strip() == "0x12"
     _, out = sh("bmc", "ipmitool raw 0x04 0x2d 0x30")
     assert out.split()[0] == "10"  # flow raw reading, L/min * 10 in hex
+
+
+def test_uname_and_hostname_are_the_lab_box(sh, node_store):
+    assert sh("host", "uname -n") == (0, "node01\n")
+    code, out = sh("host", "uname -a")
+    assert code == 0 and out.startswith("Linux node01 6.8.0-sbx") and "x86_64" in out
+    assert sh("bmc", "hostname") == (0, "node01-bmc\n")
+    code, out = sh("bmc", "uname -rm")
+    assert out == "6.6.0-sbx-bmc armv7l\n"
+    assert sh("host", "uname -q")[0] == 1

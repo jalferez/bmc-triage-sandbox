@@ -20,6 +20,8 @@ TOOLS = {
         "journalctl": hosttools.journalctl,
         "curl": curl.curl,
         "reboot": hosttools.bmc_reboot,
+        "uname": hosttools.uname,
+        "hostname": hosttools.hostname,
     },
     "host": {
         "lspci": hosttools.lspci,
@@ -38,6 +40,8 @@ TOOLS = {
         "nvme": hosttools.nvme,
         "edac-util": hosttools.edac_util,
         "curl": curl.curl,
+        "uname": hosttools.uname,
+        "hostname": hosttools.hostname,
     },
 }
 
