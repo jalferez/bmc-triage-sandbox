@@ -57,7 +57,7 @@ First time? Start with `lab scenario start first-ticket` and [TUTORIAL.md](TUTOR
 | `lab scenario commands` | Cheat sheet of every command you can use on a ticket |
 | `lab scenario hint` | Next hint (5 points each) |
 | `lab scenario submit [--cause N] [--force]` | Close the ticket: pick the root cause and get graded |
-| `lab scenario abandon [-y]` | Give up and see the answer. The node stays broken so you can look around. In a skills test: skip the ticket (0 points) |
+| `lab scenario abandon [-y]` | Give up and see the answer. The node stays broken so you can look around. In a skills test: ends the whole test |
 
 Progress and skills tests (see [SCENARIOS.md](SCENARIOS.md#skills-tests-and-progress)):
 
@@ -67,7 +67,8 @@ Progress and skills tests (see [SCENARIOS.md](SCENARIOS.md#skills-tests-and-prog
 | `lab progress --clear` | Forget all of that |
 | `lab test start [--tier hard\|medium\|all] [--count N] [--seed N] [-y]` | Timed run of tickets back to back. No hints, every minute over par costs 2 points |
 | `lab test status` | Which ticket you're on, time against par |
-| `lab test abandon [-y]` | End the test now, tickets not done score 0 |
+| `lab test skip [-y]` | Skip this ticket (0 points) and go to the next one |
+| `lab test abandon [-y]` | End the whole test now, tickets not done score 0 (`lab test stop` works too) |
 
 Dev commands (these show the answers, use them to build your own practice.
 During a scenario they ask first and cost 25 points):

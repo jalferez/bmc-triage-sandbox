@@ -3,6 +3,13 @@
 Every version is a git tag. To go back to one, see [Versions](#versions) at
 the bottom.
 
+## 0.5.1 (2026-12-19)
+
+- Skills test: `lab test abandon` (or `lab scenario abandon`, or
+  `lab test stop`) ends the whole test. `lab test skip` skips one ticket.
+- Asking for a hint in a test says why there are none and how to practice
+  that ticket with hints.
+
 ## 0.5.0 (2026-12-19)
 
 The node looks like a real GPU compute board now.

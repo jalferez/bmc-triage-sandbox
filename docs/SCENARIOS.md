@@ -278,15 +278,18 @@ lab test start                     # 3 tickets from hard + expert
 lab test start --tier medium       # medium + hard
 lab test start --count 4 --seed 7  # same seed, same tickets
 lab test status                    # which ticket, how long you've been on it
-lab test abandon                   # end it, unfinished tickets score 0
+lab test skip                      # skip this ticket (0 points), on to the next
+lab test abandon                   # end the whole test, unfinished tickets score 0
 ```
 
 Each ticket is 5 to 10 minutes of par. The tickets are picked to cover as
 many skills as possible, easier ones first. The rules:
 
-- No hints, and no `lab fault` / `lab debug` / spoiler commands.
+- No hints, and no `lab fault` / `lab debug` / spoiler commands. Want
+  hints on a ticket? Play it on its own: `lab scenario start NAME`.
 - `lab scenario submit` grades the ticket and starts the next one.
-  `lab scenario abandon` skips it for 0.
+  `lab test skip` skips it for 0. `lab test abandon` (or
+  `lab scenario abandon`) ends the whole test.
 - Every minute over par costs 2 points, up to 20 per ticket.
 - You pass with an average of 70 or more and every ticket fixed.
 

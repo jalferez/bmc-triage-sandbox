@@ -73,14 +73,17 @@ def test_skills_test_rules_and_flow(store, clk):
     clk.advance(60)
     assert "Ticket 1 of 2" in flat(lab("test", "status"))
 
+    r = lab("scenario", "hint")
+    assert r.exit_code == 1 and "No hints in a skills test" in flat(r)
+
     # skip the first one, the second starts on its own
-    r = lab("scenario", "abandon", "-y")
+    r = lab("test", "skip", "-y")
     assert r.exit_code == 0 and "ticket 2 of 2" in flat(r)
     with store.transaction() as tx:
         t = progress.active_test(tx)
         assert t["index"] == 1 and t["results"][0]["score"] == 0
 
-    r = lab("scenario", "abandon", "-y")
+    r = lab("test", "skip", "-y")
     out = flat(r)
     assert "Skills test report" in out and "FAIL" in out
     with store.transaction() as tx:
@@ -136,3 +139,13 @@ def test_overtime_costs_points_only_when_timed(store, clk):
 def test_scenario_list_goes_easy_to_expert():
     order = [scenarios.TIERS.index(sc.difficulty) for sc in scenarios.builtin()]
     assert order == sorted(order)
+
+
+def test_abandon_and_stop_end_the_whole_test(store):
+    for how in (("scenario", "abandon"), ("test", "stop"), ("test", "abandon")):
+        lab("test", "start", "--count", "3", "--seed", "5", "-y")
+        r = lab(*how, "-y")
+        assert r.exit_code == 0 and "Skills test ended" in flat(r), how
+        with store.transaction() as tx:
+            assert progress.active_test(tx) is None
+            assert len(progress.tests(tx)[-1]["scores"]) == 3

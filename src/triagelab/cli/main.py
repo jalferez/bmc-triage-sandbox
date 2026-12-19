@@ -483,8 +483,10 @@ def _test_state() -> dict | None:
 
 def _not_in_test(what: str) -> None:
     if _test_state() is not None:
-        err.print(f"[red]Can't {what} during a skills test.[/red] lab test status shows where "
-                  "you are, lab test abandon ends it.")  # fmt: skip
+        err.print(
+            f"[red]Can't {what} during a skills test.[/red] lab test status shows where you "
+            "are, lab test skip skips this ticket, lab test abandon ends the test."
+        )
         raise typer.Exit(code=1)
 
 
@@ -500,6 +502,7 @@ CHEAT_SHEET = """\
   lab scenario abandon         give up and see the answer
   lab status                   power, boot progress, POST code at a glance
   lab test status              in a skills test: which ticket, time against par
+  lab test skip | abandon      in a skills test: skip this ticket / end the test
 
 [bold]2. Your normal terminal: your hands at the rack[/bold]
   lab power status             is the host on or off
@@ -576,7 +579,14 @@ def scenario_status() -> None:
 @scenario_app.command("hint")
 def scenario_hint() -> None:
     """Get the next hint (costs points, except in the tutorial)."""
-    _not_in_test("use hints")
+    test = _test_state()
+    if test is not None:
+        sid = progress.current(test).id
+        err.print(
+            "[red]No hints in a skills test[/red], it's graded on what you find yourself.\n"
+            f"Want hints on this one? Practice it on its own afterwards: lab scenario start {sid}"
+        )
+        raise typer.Exit(code=1)
     with _session(audit=False) as ses:
         sc = _active(ses.tx)
         h = scenarios.next_hint(ses.tx, sc)
@@ -670,24 +680,9 @@ def _report(g: scenarios.Grade) -> None:
 def scenario_abandon(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
 ) -> None:
-    """Give up and see the answer. The node stays broken so you can poke at it."""
-    test = _test_state()
-    if test is not None:
-        if not yes:
-            typer.confirm("Skip this ticket? It scores 0 and the test moves on", abort=True)
-        with _session(audit=False) as ses:
-            sc = _active(ses.tx)
-            g = scenarios.Grade(sc, fixed=False, problems=["skipped"])
-            g.lines.append(scenarios.Line(-100, "skipped", "not_fixed"))
-            g.minutes = (ses.now - datetime.fromisoformat(test["started"])).total_seconds() / 60
-            started = ses.tx.get_meta(scenarios.STARTED)
-            if started:
-                g.minutes = (ses.now - datetime.fromisoformat(started)).total_seconds() / 60
-            attempt = progress.record(ses.tx, g, ses.now, "test")
-            scenarios.end(ses.tx)
-            now = ses.now
-        console.print(f"Skipped {sc.title}.")
-        _next_in_test(test, attempt, now)
+    """Give up and see the answer. In a skills test this ends the whole test."""
+    if _test_state() is not None:
+        test_abandon(yes)
         return
     if not yes:
         typer.confirm("Give up and show the answer?", abort=True)
@@ -812,7 +807,8 @@ def test_start(
         f"[bold]Skills test[/bold]: {len(chosen)} tickets, {tier} tier, par {par:g} min total.\n"
         "Rules: no hints, no dev commands. Every minute over a ticket's par costs "
         f"{scenarios.OVERTIME_PER_MIN} points (up to {scenarios.OVERTIME_MAX}). "
-        "lab scenario submit moves to the next ticket, lab scenario abandon skips one (0 points).\n"
+        "lab scenario submit moves to the next ticket, lab test skip skips one (0 points), "
+        "lab test abandon ends the test.\n"
         f"Pass: average {progress.PASS_AVG}+ and every ticket fixed."
     )
     if not yes:
@@ -822,7 +818,8 @@ def test_start(
                   f"(par {first.par_minutes:g} min)\n")  # fmt: skip
     _brief(first)
     console.print(
-        "\n[dim]lab scenario commands for the cheat sheet. lab test status any time.[/dim]"
+        "\n[dim]lab scenario commands for the cheat sheet. lab test status any time, "
+        "lab test skip to skip a ticket, lab test abandon to end the test.[/dim]"
     )
 
 
@@ -853,15 +850,51 @@ def test_status() -> None:
 def test_abandon(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
 ) -> None:
-    """End the skills test now. Tickets not done score 0."""
+    """End the skills test now. Tickets not done score 0. (lab test stop does the same.)"""
+    if _test_state() is None:
+        console.print("No skills test running.")
+        return
     if not yes:
-        typer.confirm("End the skills test? Unfinished tickets score 0", abort=True)
+        typer.confirm("End the whole skills test? Tickets not done score 0", abort=True)
     with _store().transaction() as tx:
         test = progress.abandon_test(tx, clock.now())
     if test is None:
         console.print("No skills test running.")
         return
+    console.print("Skills test ended.")
     _test_report(test)
+
+
+@test_app.command("stop", hidden=True)
+def test_stop(
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """Same as lab test abandon."""
+    test_abandon(yes)
+
+
+@test_app.command("skip")
+def test_skip(
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask.")] = False,
+) -> None:
+    """Give up on this ticket only (0 points) and go to the next one."""
+    test = _test_state()
+    if test is None:
+        console.print("No skills test running.")
+        return
+    if not yes:
+        typer.confirm("Skip this ticket? It scores 0 and the test moves on", abort=True)
+    with _session(audit=False) as ses:
+        sc = _active(ses.tx)
+        g = scenarios.Grade(sc, fixed=False, problems=["skipped"])
+        g.lines.append(scenarios.Line(-100, "skipped", "not_fixed"))
+        started = ses.tx.get_meta(scenarios.STARTED) or test["started"]
+        g.minutes = (ses.now - datetime.fromisoformat(started)).total_seconds() / 60
+        attempt = progress.record(ses.tx, g, ses.now, "test")
+        scenarios.end(ses.tx)
+        now = ses.now
+    console.print(f"Skipped {sc.title}.")
+    _next_in_test(test, attempt, now)
 
 
 def _test_report(test: dict) -> None:
