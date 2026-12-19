@@ -142,6 +142,7 @@ happened since the last one.
 | [SCENARIOS.md](docs/SCENARIOS.md) | The tickets, grading, skills tests, writing your own |
 | [REDFISH.md](docs/REDFISH.md) | Redfish with curl from the BMC, firmware updates, event subscriptions |
 | [UEFI.md](docs/UEFI.md) | Setup, Boot Manager and the UEFI shell |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version, and how to go back to one |
 
 ## Development
 

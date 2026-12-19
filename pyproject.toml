@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "triagelab"
-version = "0.1.0.dev0"
+dynamic = ["version"]
 description = "BMC & server fault-injection / triage sandbox: practice Redfish, IPMI, I2C, PCIe and log diagnostics without hardware."
 readme = "README.md"
 license = "Apache-2.0"
@@ -30,6 +30,9 @@ dev = ["pytest>=8", "ruff>=0.5", "pexpect>=4.9"]
 
 [project.scripts]
 lab = "triagelab.cli.main:app"
+
+[tool.hatch.version]
+path = "src/triagelab/__init__.py"  # the one place the version lives
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/triagelab"]
