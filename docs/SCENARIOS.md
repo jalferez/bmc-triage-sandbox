@@ -140,6 +140,9 @@ Type `exit` (or Ctrl+D) to leave.
 | `efibootmgr -v` | Boot entries and boot order |
 | `nvme list` / `nvme smart-log /dev/nvme0` | NVMe drives the kernel sees, and their health |
 | `edac-util` / `edac-util -v` | Memory error counts per location (`CPU0_MEM2` ...) since this boot |
+| `sbxgpu` | The four GPUs on one screen: temps, power, clocks, HBM errors, row remapping, the job |
+| `sbxgpu -q -i N` | One GPU in detail: PCIe link, ECC since reset and lifetime, pending/failed remaps |
+| `sbxgpu reset -i N` | Reset one GPU, host stays up |
 | `lsblk` | Disks and partitions |
 | `ipmitool sel elist` | The BMC event log, from the host side |
 | `reboot`, `poweroff` | |
@@ -160,6 +163,8 @@ evidence the same way the tools do (see the table under grading):
 | `Chassis/1/ThermalSubsystem/LeakDetection/LeakDetectors` | leak sensors in `sdr` |
 | `Systems/1/PCIeDevices/<slot>` | `lspci -vv` link width |
 | `Systems/1/Memory/<slot>/MemoryMetrics` | `edac-util -v` |
+| `Systems/1/Processors/GPU0` | `sbxgpu -q -i 0` |
+| `Systems/1/Memory/GPU0_HBM/MemoryMetrics` | HBM errors and row remapping in `sbxgpu -q` |
 | `Systems/1/Actions/ComputerSystem.Reset` (POST) | `ipmitool chassis power ...` |
 | `UpdateService/FirmwareInventory` | every firmware version on the box |
 | `Managers/1/LogServices/UpdateHistory/Entries` | who flashed what, and when |
@@ -196,13 +201,18 @@ In the UEFI shell: `map`, `fs0:`, `ls`, `cp`, `bcfg boot dump -v`, `pci`,
 | `psu-output` | medium | 8m | Redundancy lost, cord looks fine |
 | `bmc-vlan` | medium | 6m | BMC fell off the network |
 | `stuck-sensor` | medium | 8m | A temperature that never moves |
+| `gpu-slow` | medium | 8m | Training got slower, nothing is down |
+| `gpu-missing` | medium | 8m | Three GPUs out of four |
 | `no-boot` | hard | 10m | Host keeps landing in the UEFI shell |
 | `warm-cpu1` | hard | 10m | CPU1 runs hot, CPU0 is fine |
 | `bmc-fw-regression` | hard | 10m | Slow since the BMC update |
 | `pcie-fatal-riser` | hard | 10m | Rebooting every twenty minutes, again |
 | `nvme-fw` | hard | 10m | Read-only again, new drive and all |
+| `hbm-remap` | hard | 10m | Uncorrectable error on GPU3, no reboots allowed |
 | `weekend-alerts` | expert | 10m | A weekend's worth of alerts |
 | `row-power-work` | expert | 10m | After the row power work |
+| `hbm-remap-fail` | expert | 10m | GPU0 keeps crashing jobs, resets don't help |
+| `gpu-fw-gen4` | expert | 10m | Half speed since the maintenance window |
 
 Par is how long the ticket should take someone who knows what they're doing.
 In practice it's just shown next to your time. In a skills test, going over
@@ -233,7 +243,7 @@ You start at 100.
 | What | Points |
 |---|---|
 | Ticket not fixed (problem still there, host not running the OS, or for boot issues: a normal reboot still doesn't reach the OS) | -50 |
-| Each reseat/replace that didn't fix anything (parts swapping until it works) | -10 (up to 3) |
+| Each reseat/replace that didn't fix anything (parts swapping until it works). A GPU reset (`sbxgpu reset`) never counts here: no part, no downtime | -10 (up to 3) |
 | Fixed it, but with a more expensive fix than needed (replaced what a reseat would have fixed) | -5 |
 | Took the host down when the fix didn't need it (only on tickets that say to keep it up) | -10 |
 | Each unsafe action, like pulling a non-hot-swap part with the host on | -10 (up to 3) |

@@ -23,11 +23,11 @@ The thing to get first: **a server is two computers in one box.**
 
 | | BMC (`node01-bmc`) | Host (`node01`) |
 |---|---|---|
-| What it is | a small management computer on the mainboard | the server itself: CPU0, CPU1, memory, PCIe cards, disks |
+| What it is | a small management computer on the mainboard | the server itself: CPU0, CPU1, four GPUs, memory, PCIe cards, disks |
 | Power | **standby power**: runs whenever the cords are plugged in | **main power**: only runs when powered on |
 | OS | its own small Linux | the Linux the customer runs |
 | You get in with | `lab console bmc`, `admin` / `admin` | `lab console host`, `host` / `host` |
-| Tools | `ipmitool`, `i2cdetect`/`i2cget`, `journalctl`, `curl` (Redfish) | `lspci`, `dmesg`, `edac-util`, `nvme`, `lsblk`, `efibootmgr` |
+| Tools | `ipmitool`, `i2cdetect`/`i2cget`, `journalctl`, `curl` (Redfish) | `lspci`, `dmesg`, `sbxgpu`, `edac-util`, `nvme`, `lsblk`, `efibootmgr` |
 | Remembers | event log (SEL), journal, firmware history: they survive host crashes and reboots | almost nothing: `dmesg` and memory error counts start fresh every boot |
 
 The BMC exists so somebody can look after the host without being in front
@@ -66,6 +66,8 @@ So:
  |  BMC  |  SOL (serial console) |  HOST  |----- PCIe ----- SLOT1 NVMe drive
  |       |<--------------------->|        |                 SLOT2 100GbE NIC
  |       |-- power/reset ------->|        |                 SLOT3 RAID controller
+ |       |                       |        |                 GPU0-GPU3 (96 GB HBM each,
+ |       |                       |        |                   GPU fabric between them)
  |       |<-- POST codes --------|        |----- memory ---- CPU0_MEM0-3, CPU1_MEM0-3
  +-------+                       +--------+
      |
@@ -76,6 +78,7 @@ So:
      |-- bus 4: CPU0 and CPU1 voltage regulators
      |-- bus 5: leak sensors, coolant flow / pressure / temperature
      |-- bus 6: mainboard FRU, real-time clock
+     |-- bus 7: GPU0-GPU3 management (temps, power, HBM error flags)
 ```
 
 `lab map` draws the same picture with the live state filled in.
@@ -90,7 +93,8 @@ What each link is:
 | **SOL** (serial over LAN) | BMC and the host's serial port | the host's console text: boot messages, login prompt | `ipmitool sol activate` on the BMC |
 | **Power / reset** | BMC to the host | the BMC presses the host's buttons | `ipmitool chassis power on/off/cycle` |
 | **POST codes** | host firmware to the BMC | a number for each boot step | `lab status` |
-| **PCIe** | CPUs and cards | everything the cards do | `lspci`, `dmesg` on the host |
+| **PCIe** | CPUs and cards, CPUs and GPUs | everything the cards do, data in and out of the GPUs | `lspci`, `dmesg` on the host |
+| **GPU fabric** | GPU to GPU | the GPUs sharing work during training | `sbxgpu topo` on the host |
 
 A few things follow from this, and they're what most tickets turn on:
 
@@ -103,18 +107,25 @@ A few things follow from this, and they're what most tickets turn on:
 - **Memory is seen from both sides.** The host sees errors as they happen
   (`edac-util`, `dmesg`). The BMC logs the bad ones in the SEL, and the
   SEL survives the crash.
+- **GPUs are seen from both sides too, separately.** The host drives them
+  over PCIe (`sbxgpu`, `dmesg`). The BMC reads each GPU's temperature,
+  power and error flags over I2C bus 7, which doesn't go through PCIe. So
+  when a GPU falls off the bus, the host loses it but the BMC can still
+  read it. That tells you the GPU is alive and the link is the problem.
+  More in [GPU.md](GPU.md).
 - **The SEL is one log you can read from two places.** `ipmitool sel elist`
   on the BMC, on the host (over KCS), and through Redfish all read the same
   log.
 
 ## What survives what
 
-| Event | BMC event log (SEL) | BMC journal | Host `dmesg` | Memory error counts |
-|---|---|---|---|---|
-| Host reboot or crash | kept | kept | **gone** | **reset** |
-| `lab bmc reset` | kept | kept | kept (host stays up) | kept |
-| `lab power ac-cycle` | kept | kept | **gone** | **reset** |
-| `ipmitool sel clear` | **gone** (don't, it's evidence) | kept | kept | kept |
+| Event | BMC event log (SEL) | BMC journal | Host `dmesg` | Memory error counts | GPU errors since reset | GPU lifetime errors, remapped rows |
+|---|---|---|---|---|---|---|
+| Host reboot or crash | kept | kept | **gone** | **reset** | **reset** | kept |
+| `sbxgpu reset -i N` | kept | kept | kept | kept | **reset** (that GPU) | kept |
+| `lab bmc reset` | kept | kept | kept (host stays up) | kept | kept | kept |
+| `lab power ac-cycle` | kept | kept | **gone** | **reset** | **reset** | kept |
+| `ipmitool sel clear` | **gone** (don't, it's evidence) | kept | kept | kept | kept | kept |
 
 If the host crashed and came back, whatever it printed before the crash is
 gone from `dmesg`. The SEL still has it. Read the SEL before you reboot
@@ -163,5 +174,9 @@ anything.
 | PCIe, BDF | the bus the cards sit on; `3b:00.0` is a card's address (bus:device.function) |
 | EDAC | the Linux kernel's memory error counting |
 | VR | voltage regulator, turns 12 V into what a CPU needs |
+| GPU | the accelerators that run training jobs; four here, GPU0-GPU3 |
+| HBM | high bandwidth memory, stacked on the GPU package. Not a separate part |
+| Row remapping | the GPU retiring a bad HBM row and using a spare instead. Takes effect at the next GPU reset |
+| Thermal slowdown | a hot GPU dropping its clocks to protect itself |
 | Hot-swap | safe to pull with the host running (PSUs, here) |
 | AC cycle | pulling the cords so even the BMC loses power |

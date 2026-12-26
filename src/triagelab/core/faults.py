@@ -17,6 +17,8 @@ from triagelab.core.models import Fault, NodeState
 
 # pulling both power cords for a minute: the board drains and retrains memory
 AC_CYCLE_FIX = "ac-cycle:NODE"
+# resetting one GPU from the host (sbxgpu reset): applies pending HBM row remaps
+GPU_RESET = "gpu-reset"
 
 
 class FaultError(ValueError):
@@ -41,7 +43,16 @@ def _slot(node: NodeState, target: str) -> str:
     return target
 
 
-FLOW_TARGETS = ("REAR_QD", "CPU0_PLATE", "CPU1_PLATE", "VR_PLATE")
+FLOW_TARGETS = (
+    "REAR_QD",
+    "CPU0_PLATE",
+    "CPU1_PLATE",
+    "VR_PLATE",
+    "GPU0_PLATE",
+    "GPU1_PLATE",
+    "GPU2_PLATE",
+    "GPU3_PLATE",
+)
 
 
 def _flow(node: NodeState, target: str) -> str:
@@ -97,6 +108,19 @@ def _sensor_fixes(node: NodeState, target: str) -> list[str]:
     assert src is not None
     dev = next(d for d in node.i2c_bus(src.bus).devices if d.addr == src.addr)
     return [f"replace:{dev.fru}"] if dev.fru and dev.fru != "SYSBOARD" else []
+
+
+def _gpu(node: NodeState, target: str) -> str:
+    ids = [g.id for g in node.system.gpus]
+    if target not in ids:
+        raise FaultError(f"unknown GPU {target!r}, expected one of {ids}")
+    return target
+
+
+def _all_gpus(node: NodeState, target: str) -> str:
+    if target != "ALL":
+        raise FaultError("gpu_pcie_gen hits every GPU at once, its target is ALL")
+    return target
 
 
 def _cmos(node: NodeState, target: str) -> str:
@@ -228,6 +252,37 @@ FAULT_TYPES: dict[str, FaultType] = {
             "retrains from scratch; if that doesn't take, the compute module is bad",
             check_target=_mem,
             fixes=lambda n, t: [AC_CYCLE_FIX, f"replace:{module_of(t)}"],
+        ),
+        FaultType(
+            "gpu_off_bus",
+            "GPU stops answering on PCIe some time after each boot (bad seating at the "
+            "baseboard connector). The driver loses it, the BMC still reads its sensors",
+            defaults={"drop_after_s": 900.0},
+            check_target=_gpu,
+            fixes=lambda n, t: [f"reseat:{t}", f"replace:{t}"],
+        ),
+        FaultType(
+            "hbm_row_remap",
+            "HBM throws correctable errors, then one uncorrectable: the driver contains it, "
+            "kills the job and marks a row for remapping. A GPU reset (or a reboot) applies it",
+            defaults={"ce_per_min": 0.5, "ue_after_s": 0.0},
+            check_target=_gpu,
+            fixes=lambda n, t: [f"{GPU_RESET}:{t}", f"replace:{t}"],
+        ),
+        FaultType(
+            "hbm_remap_failure",
+            "HBM bank out of spare rows: an uncorrectable error can't be remapped, and it "
+            "comes back ue_every_s after every reset. Only a new GPU fixes it",
+            defaults={"ce_per_min": 2.0, "ue_after_s": 0.0, "ue_every_s": 600.0},
+            check_target=_gpu,
+            fixes=lambda n, t: [f"replace:{t}"],
+        ),
+        FaultType(
+            "gpu_pcie_gen",
+            "every GPU link trains at a lower PCIe speed than it can do (a GPU firmware bug)",
+            defaults={"speed_gts": 16.0},
+            check_target=_all_gpus,
+            fixes=lambda n, t: [],  # a firmware update fixes it
         ),
     ]
 }

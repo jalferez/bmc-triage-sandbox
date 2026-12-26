@@ -63,7 +63,7 @@ def bmc_start_entries(node: NodeState, at: datetime) -> list[LogEntry]:
 BMC_SERVICE_JOURNAL = [
     ("systemd", 1, "Started Journal Service."),
     ("sbx-statemgr", 288, "BMC state: Ready"),
-    ("sbx-sensord", 412, "monitoring 40 sensors on i2c-1 to i2c-5 and PECI"),
+    ("sbx-sensord", 412, "monitoring 54 sensors on i2c-1 to i2c-7 and PECI"),
     ("sbx-coold", 398, "cooling manager started: direct liquid cooling, no fans"),
     ("sbx-leakd", 405, "leak detection armed, 6 channels, response: power-off after 20s"),
     ("sbx-seld", 301, "SEL logger started"),
@@ -167,6 +167,25 @@ def os_boot_dmesg(node: NodeState, boot_at: datetime) -> list[LogEntry]:
             nic = node.updates.installed.get("NIC", "")
             add(drivers[d.driver].format(bdf=d.bdf, nic=nic), dt=0.15)
 
+    if node.system.gpus:
+        gpu_fw = node.updates.installed.get("GPU", "")
+        add(f"sbxgpu: Sandbox GPU driver 2.4.1, {len(node.system.gpus)} GPUs", dt=0.2)
+        for g in node.system.gpus:
+            dev = next(d for d in node.pcie.devices if d.slot == g.slot and d.kind == "endpoint")
+            ln = dev.link
+            speed = f", PCIe {ln.sta_speed_gts:g} GT/s x{ln.sta_width}" if ln else ""
+            add(
+                f"sbxgpu {dev.bdf}: {g.id}: {g.model.removeprefix('Sandbox ')}, "
+                f"{g.hbm_gb} GB HBM3, firmware {gpu_fw}{speed}",
+                dt=0.31,
+            )
+            if any(f.target == g.id for f in node.active_faults("hbm_remap_failure")):
+                add(
+                    f"sbxgpu {dev.bdf}: {g.id}: HBM row remapping failure on record, "
+                    "this GPU should be replaced",
+                    "warn",
+                    dt=0.001,
+                )
     add("usb 1-2: new SuperSpeed USB device, product: SBX-TOOLS", dt=0.4)
     add("sd 0:0:0:0: [sda] 62521344 512-byte logical blocks: (32.0 GB/29.8 GiB)", dt=0.2)
     add("systemd[1]: Detected architecture x86-64.", dt=1.2)

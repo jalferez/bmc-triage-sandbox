@@ -199,6 +199,7 @@ _HIDE = {
     "smartctl", "edac-util", "ras-mc-ctl", "mcelog", "sensors", "ipmitool", "ipmi-sensors",
     "ipmi-sel", "i2cdetect", "i2cget", "i2cset", "i2cdump", "i2ctransfer", "fwupdmgr",
     "curl", "wget", "reboot", "poweroff", "shutdown", "halt", "uname", "hostname",
+    "sbxgpu",
 }  # fmt: skip
 
 

@@ -26,6 +26,21 @@ system:
     - {loc: CPU1_MEM1, size_gb: 32, speed_mts: 6400}
     - {loc: CPU1_MEM2, size_gb: 32, speed_mts: 6400}
     - {loc: CPU1_MEM3, size_gb: 32, speed_mts: 6400}
+  # Four GPU modules on the GPU baseboard, each with 96 GB of HBM3 on the
+  # package. GPU0/GPU1 hang off CPU0, GPU2/GPU3 off CPU1. They're running a
+  # training job, so they sit around 75% of their power cap.
+  gpus:
+    - {id: GPU0, model: Sandbox SX-40 Accelerator, serial: SBXG0000101, slot: GPU0, cpu: CPU0,
+       temp_sensor: gpu0_temp, hbm_sensor: gpu0_hbm_temp, power_sensor: gpu0_power,
+       ce_total: 3}
+    - {id: GPU1, model: Sandbox SX-40 Accelerator, serial: SBXG0000102, slot: GPU1, cpu: CPU0,
+       temp_sensor: gpu1_temp, hbm_sensor: gpu1_hbm_temp, power_sensor: gpu1_power,
+       remapped_ce: 2, ce_total: 41}
+    - {id: GPU2, model: Sandbox SX-40 Accelerator, serial: SBXG0000103, slot: GPU2, cpu: CPU1,
+       temp_sensor: gpu2_temp, hbm_sensor: gpu2_hbm_temp, power_sensor: gpu2_power}
+    - {id: GPU3, model: Sandbox SX-40 Accelerator, serial: SBXG0000104, slot: GPU3, cpu: CPU1,
+       temp_sensor: gpu3_temp, hbm_sensor: gpu3_hbm_temp, power_sensor: gpu3_power,
+       ce_total: 1}
 
 manager:
   id: bmc
@@ -37,10 +52,10 @@ manager:
 
 chassis:
   id: chassis1
-  model: Sandbox 1U Liquid-Cooled Chassis
+  model: Sandbox 2U Liquid-Cooled GPU Chassis
   intrusion: Normal
-  # No fans. Cold plates on both CPUs and on the VR/memory area, fed by a
-  # manifold that connects to the rack loop through the rear quick disconnects.
+  # No fans. Cold plates on both CPUs, every GPU and the VR/memory area, fed by
+  # a manifold that connects to the rack loop through the rear quick disconnects.
   cooling:
     type: Direct liquid cooling
     leak_response: power-off
@@ -49,6 +64,10 @@ chassis:
       - {id: CPU0_PLATE, name: CPU0 Cold Plate}
       - {id: CPU1_PLATE, name: CPU1 Cold Plate}
       - {id: VR_PLATE, name: VR and Memory Cold Plate}
+      - {id: GPU0_PLATE, name: GPU0 Cold Plate}
+      - {id: GPU1_PLATE, name: GPU1 Cold Plate}
+      - {id: GPU2_PLATE, name: GPU2 Cold Plate}
+      - {id: GPU3_PLATE, name: GPU3 Cold Plate}
       - {id: MANIFOLD, name: Coolant Manifold}
       - {id: REAR_QD, name: Rear Quick Disconnects}
       - {id: LEAK_HARNESS, name: Leak Sensor Harness}
@@ -61,9 +80,9 @@ chassis:
       - {channel: 4, name: Leak Rear QD, number: 0xB4, watches: REAR_QD}
       - {channel: 5, name: Leak Chassis Tray, number: 0xB5, watches: TRAY}
   psus:
-    - {id: PSU1, name: Power Supply 1, model: SBX-PS1200, capacity_w: 1200,
+    - {id: PSU1, name: Power Supply 1, model: SBX-PS3200, capacity_w: 3200,
        sensors: [psu1_vin, psu1_vout, psu1_pin, psu1_iout, psu1_temp]}
-    - {id: PSU2, name: Power Supply 2, model: SBX-PS1200, capacity_w: 1200,
+    - {id: PSU2, name: Power Supply 2, model: SBX-PS3200, capacity_w: 3200,
        sensors: [psu2_vin, psu2_vout, psu2_pin, psu2_iout, psu2_temp]}
   sensors:
     # --- temperatures
@@ -153,25 +172,25 @@ chassis:
     - {id: psu1_vin, name: PSU1 Vin, number: 0x50, kind: voltage, unit: V, base: 230.0,
        thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0}, entity: PSU1,
        source: {bus: 1, addr: 0x58, reg: 0x88}, standby: true}
-    - {id: psu1_pin, name: PSU1 Pin, number: 0x51, kind: power, unit: W, base: 212.0,
-       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU1,
+    - {id: psu1_pin, name: PSU1 Pin, number: 0x51, kind: power, unit: W, base: 1334.0,
+       thresholds: {upper_nc: 3000.0, upper_c: 3200.0}, entity: PSU1,
        source: {bus: 1, addr: 0x58, reg: 0x97}, standby: true}
     - {id: psu2_vin, name: PSU2 Vin, number: 0x52, kind: voltage, unit: V, base: 231.0,
        thresholds: {lower_c: 180.0, lower_nc: 190.0, upper_nc: 255.0, upper_c: 264.0}, entity: PSU2,
        source: {bus: 1, addr: 0x59, reg: 0x88}, standby: true}
-    - {id: psu2_pin, name: PSU2 Pin, number: 0x53, kind: power, unit: W, base: 208.0,
-       thresholds: {upper_nc: 1100.0, upper_c: 1200.0}, entity: PSU2,
+    - {id: psu2_pin, name: PSU2 Pin, number: 0x53, kind: power, unit: W, base: 1318.0,
+       thresholds: {upper_nc: 3000.0, upper_c: 3200.0}, entity: PSU2,
        source: {bus: 1, addr: 0x59, reg: 0x97}, standby: true}
-    - {id: psu1_iout, name: PSU1 Iout, number: 0x54, kind: current, unit: A, base: 16.5,
-       thresholds: {upper_nc: 90.0, upper_c: 100.0}, entity: PSU1,
+    - {id: psu1_iout, name: PSU1 Iout, number: 0x54, kind: current, unit: A, base: 104.1,
+       thresholds: {upper_nc: 250.0, upper_c: 266.0}, entity: PSU1,
        source: {bus: 1, addr: 0x58, reg: 0x8c}, standby: true}
-    - {id: psu2_iout, name: PSU2 Iout, number: 0x55, kind: current, unit: A, base: 16.2,
-       thresholds: {upper_nc: 90.0, upper_c: 100.0}, entity: PSU2,
+    - {id: psu2_iout, name: PSU2 Iout, number: 0x55, kind: current, unit: A, base: 102.8,
+       thresholds: {upper_nc: 250.0, upper_c: 266.0}, entity: PSU2,
        source: {bus: 1, addr: 0x59, reg: 0x8c}, standby: true}
-    - {id: psu1_temp, name: PSU1 Temp, number: 0x56, kind: temperature, unit: C, base: 34.0,
+    - {id: psu1_temp, name: PSU1 Temp, number: 0x56, kind: temperature, unit: C, base: 39.0,
        thresholds: {upper_nc: 65.0, upper_c: 70.0, upper_nr: 75.0}, entity: PSU1,
        source: {bus: 1, addr: 0x58, reg: 0x8d}, standby: true}
-    - {id: psu2_temp, name: PSU2 Temp, number: 0x57, kind: temperature, unit: C, base: 35.0,
+    - {id: psu2_temp, name: PSU2 Temp, number: 0x57, kind: temperature, unit: C, base: 40.0,
        thresholds: {upper_nc: 65.0, upper_c: 70.0, upper_nr: 75.0}, entity: PSU2,
        source: {bus: 1, addr: 0x59, reg: 0x8d}, standby: true}
     - {id: psu1_vout, name: PSU1 Vout, number: 0x5b, kind: voltage, unit: V, base: 12.05,
@@ -185,8 +204,45 @@ chassis:
     - {id: cpu1_power, name: CPU1 Power, number: 0x59, kind: power, unit: W, base: 138.0,
        thresholds: {upper_nc: 270.0, upper_c: 290.0}, entity: CPU1}
     # sum of both PSU inputs
-    - {id: total_power, name: Total Power, number: 0x5a, kind: power, unit: W, base: 420.0,
-       thresholds: {upper_nc: 2000.0, upper_c: 2200.0}, entity: SYSBOARD, standby: true}
+    - {id: total_power, name: Total Power, number: 0x5a, kind: power, unit: W, base: 2652.0,
+       thresholds: {upper_nc: 5400.0, upper_c: 6000.0}, entity: SYSBOARD, standby: true}
+    # --- GPUs, read over each GPU's management interface on i2c-7. Host on only.
+    - {id: gpu0_temp, name: GPU0 Temp, number: 0x60, kind: temperature, unit: C, base: 54.0,
+       thresholds: {upper_nc: 83.0, upper_c: 90.0, upper_nr: 95.0}, entity: GPU0,
+       source: {bus: 7, addr: 0x44, reg: 0x00}}
+    - {id: gpu1_temp, name: GPU1 Temp, number: 0x61, kind: temperature, unit: C, base: 56.0,
+       thresholds: {upper_nc: 83.0, upper_c: 90.0, upper_nr: 95.0}, entity: GPU1,
+       source: {bus: 7, addr: 0x45, reg: 0x00}}
+    - {id: gpu2_temp, name: GPU2 Temp, number: 0x62, kind: temperature, unit: C, base: 53.0,
+       thresholds: {upper_nc: 83.0, upper_c: 90.0, upper_nr: 95.0}, entity: GPU2,
+       source: {bus: 7, addr: 0x46, reg: 0x00}}
+    - {id: gpu3_temp, name: GPU3 Temp, number: 0x63, kind: temperature, unit: C, base: 55.0,
+       thresholds: {upper_nc: 83.0, upper_c: 90.0, upper_nr: 95.0}, entity: GPU3,
+       source: {bus: 7, addr: 0x47, reg: 0x00}}
+    - {id: gpu0_hbm_temp, name: GPU0 HBM Temp, number: 0x64, kind: temperature, unit: C, base: 61.0,
+       thresholds: {upper_nc: 88.0, upper_c: 95.0, upper_nr: 100.0}, entity: GPU0,
+       source: {bus: 7, addr: 0x44, reg: 0x01}}
+    - {id: gpu1_hbm_temp, name: GPU1 HBM Temp, number: 0x65, kind: temperature, unit: C, base: 63.0,
+       thresholds: {upper_nc: 88.0, upper_c: 95.0, upper_nr: 100.0}, entity: GPU1,
+       source: {bus: 7, addr: 0x45, reg: 0x01}}
+    - {id: gpu2_hbm_temp, name: GPU2 HBM Temp, number: 0x66, kind: temperature, unit: C, base: 60.0,
+       thresholds: {upper_nc: 88.0, upper_c: 95.0, upper_nr: 100.0}, entity: GPU2,
+       source: {bus: 7, addr: 0x46, reg: 0x01}}
+    - {id: gpu3_hbm_temp, name: GPU3 HBM Temp, number: 0x67, kind: temperature, unit: C, base: 62.0,
+       thresholds: {upper_nc: 88.0, upper_c: 95.0, upper_nr: 100.0}, entity: GPU3,
+       source: {bus: 7, addr: 0x47, reg: 0x01}}
+    - {id: gpu0_power, name: GPU0 Power, number: 0x68, kind: power, unit: W, base: 522.0,
+       thresholds: {upper_nc: 680.0, upper_c: 700.0}, entity: GPU0,
+       source: {bus: 7, addr: 0x44, reg: 0x02}}
+    - {id: gpu1_power, name: GPU1 Power, number: 0x69, kind: power, unit: W, base: 531.0,
+       thresholds: {upper_nc: 680.0, upper_c: 700.0}, entity: GPU1,
+       source: {bus: 7, addr: 0x45, reg: 0x02}}
+    - {id: gpu2_power, name: GPU2 Power, number: 0x6a, kind: power, unit: W, base: 518.0,
+       thresholds: {upper_nc: 680.0, upper_c: 700.0}, entity: GPU2,
+       source: {bus: 7, addr: 0x46, reg: 0x02}}
+    - {id: gpu3_power, name: GPU3 Power, number: 0x6b, kind: power, unit: W, base: 526.0,
+       thresholds: {upper_nc: 680.0, upper_c: 700.0}, entity: GPU3,
+       source: {bus: 7, addr: 0x47, reg: 0x02}}
 
 i2c:
   buses:
@@ -202,8 +258,8 @@ i2c:
         - {addr: 0x40, model: SBX-VMON12, role: voltage_monitor, fru: SYSBOARD}
         - {addr: 0x50, model: SBX-EE256, role: fru_psu1, fru: PSU1}
         - {addr: 0x51, model: SBX-EE256, role: fru_psu2, fru: PSU2}
-        - {addr: 0x58, model: SBX-PS1200-PMBUS, role: psu1, fru: PSU1}
-        - {addr: 0x59, model: SBX-PS1200-PMBUS, role: psu2, fru: PSU2}
+        - {addr: 0x58, model: SBX-PS3200-PMBUS, role: psu1, fru: PSU1}
+        - {addr: 0x59, model: SBX-PS3200-PMBUS, role: psu2, fru: PSU2}
     - id: 2
       name: bmc-i2c-2-riser
       owner: bmc
@@ -236,6 +292,16 @@ i2c:
       devices:
         - {addr: 0x50, model: SBX-EE256, role: fru_mainboard, fru: SYSBOARD}
         - {addr: 0x68, model: SBX-RTC, role: rtc, fru: SYSBOARD}
+    - id: 7
+      name: bmc-i2c-7-gpu
+      owner: bmc
+      speed_khz: 400
+      # each GPU's own management controller (temps, power, error flags)
+      devices:
+        - {addr: 0x44, model: SBX-GPU-SMB, role: gpu0_mgmt, fru: GPU0}
+        - {addr: 0x45, model: SBX-GPU-SMB, role: gpu1_mgmt, fru: GPU1}
+        - {addr: 0x46, model: SBX-GPU-SMB, role: gpu2_mgmt, fru: GPU2}
+        - {addr: 0x47, model: SBX-GPU-SMB, role: gpu3_mgmt, fru: GPU3}
 
 pcie:
   devices:
@@ -281,6 +347,32 @@ pcie:
        slot: SLOT1, vendor_id: 0xF1A0, device_id: 0x0301, class_code: 0x010802, driver: nvme,
        link: {cap_speed_gts: 16.0, cap_width: 4, sta_speed_gts: 16.0, sta_width: 4}}
 
+    # GPU0-GPU3 on the GPU baseboard, each on its own Gen5 x16 root port
+    - {bdf: "0000:19:00.0", name: Sandbox PCIe Root Port (Gen5 x16), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0020, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:1a:00.0", name: Sandbox SX-40 Accelerator, kind: endpoint, parent: "0000:19:00.0",
+       slot: GPU0, vendor_id: 0xF1A0, device_id: 0x0701, class_code: 0x030200, driver: sbxgpu,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:3c:00.0", name: Sandbox PCIe Root Port (Gen5 x16), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0021, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:3d:00.0", name: Sandbox SX-40 Accelerator, kind: endpoint, parent: "0000:3c:00.0",
+       slot: GPU1, vendor_id: 0xF1A0, device_id: 0x0701, class_code: 0x030200, driver: sbxgpu,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:9a:00.0", name: Sandbox PCIe Root Port (Gen5 x16), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0022, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:9b:00.0", name: Sandbox SX-40 Accelerator, kind: endpoint, parent: "0000:9a:00.0",
+       slot: GPU2, vendor_id: 0xF1A0, device_id: 0x0701, class_code: 0x030200, driver: sbxgpu,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:bb:00.0", name: Sandbox PCIe Root Port (Gen5 x16), kind: root_port, parent: "0000:00:00.0",
+       vendor_id: 0xF1A0, device_id: 0x0023, class_code: 0x060400, driver: pcieport,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+    - {bdf: "0000:bc:00.0", name: Sandbox SX-40 Accelerator, kind: endpoint, parent: "0000:bb:00.0",
+       slot: GPU3, vendor_id: 0xF1A0, device_id: 0x0701, class_code: 0x030200, driver: sbxgpu,
+       link: {cap_speed_gts: 32.0, cap_width: 16, sta_speed_gts: 32.0, sta_width: 16}}
+
 # FRU inventory. Each record is stored in an EEPROM; ipmitool fru and i2cdump
 # both read the same bytes (IPMI FRU format).
 frus:
@@ -303,17 +395,17 @@ frus:
     name: PSU1
     bus: 1
     addr: 0x50
-    board: {mfg_date: "2024-11-20T08:15:00Z", mfg: Sandbox Power, product: SBX-PS1200,
-            serial: SBXP0000001, part: SBX-PS1200-AC}
-    product: {mfg: Sandbox Power, name: 1200W AC Power Supply, part: SBX-PS1200-AC,
+    board: {mfg_date: "2024-11-20T08:15:00Z", mfg: Sandbox Power, product: SBX-PS3200,
+            serial: SBXP0000001, part: SBX-PS3200-AC}
+    product: {mfg: Sandbox Power, name: 3200W AC Power Supply, part: SBX-PS3200-AC,
               version: "03", serial: SBXP0000001}
   - id: 3
     name: PSU2
     bus: 1
     addr: 0x51
-    board: {mfg_date: "2024-11-20T08:16:00Z", mfg: Sandbox Power, product: SBX-PS1200,
-            serial: SBXP0000002, part: SBX-PS1200-AC}
-    product: {mfg: Sandbox Power, name: 1200W AC Power Supply, part: SBX-PS1200-AC,
+    board: {mfg_date: "2024-11-20T08:16:00Z", mfg: Sandbox Power, product: SBX-PS3200,
+            serial: SBXP0000002, part: SBX-PS3200-AC}
+    product: {mfg: Sandbox Power, name: 3200W AC Power Supply, part: SBX-PS3200-AC,
               version: "03", serial: SBXP0000002}
   - id: 4
     name: Riser1

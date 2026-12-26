@@ -21,6 +21,7 @@ _CLASS = {
     0x0600: "Host bridge",
     0x0604: "PCI bridge",
     0x0300: "VGA compatible controller",
+    0x0302: "3D controller",
     0x0104: "RAID bus controller",
     0x0200: "Ethernet controller",
     0x0108: "Non-Volatile memory controller",

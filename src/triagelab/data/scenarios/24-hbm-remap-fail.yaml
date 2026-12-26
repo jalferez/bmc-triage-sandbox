@@ -1,0 +1,47 @@
+id: hbm-remap-fail
+title: GPU0 keeps crashing jobs, resets don't help
+difficulty: expert
+skills: [gpu, memory, judgment, redfish]
+par: 10m
+brief: |
+  TICKET 4859  node01  P2
+  Opened by: ML platform team
+
+  GPU0 on node01 keeps killing jobs with uncorrectable memory errors. Night
+  shift rebooted the node twice, it comes back and dies again within half an
+  hour. Our dashboard also shows GPU1 with dozens of corrected errors and
+  two retired rows, so maybe both are bad? Spares are expensive, we want to
+  replace exactly what's broken and nothing else.
+elapsed: 4h
+events:
+  - at: 0
+    fault: {type: hbm_remap_failure, target: GPU0, params: {ce_per_min: 1.5, ue_after_s: 3600, ue_every_s: 1500}}
+  - at: 2h
+    power: restart
+  - at: 3h
+    power: restart
+evidence: [gpu, dmesg]
+prefer: [replace:GPU0]
+root_cause:
+  choices:
+    - the jobs are bad
+    - GPU0's HBM has no spare rows left, so the bad row can't be remapped and the GPU has to be replaced
+    - GPU0 needs a reset to apply a pending row remap
+    - GPU0 and GPU1 are both failing
+  answer: 2
+hints:
+  - "sbxgpu -q -i 0 and sbxgpu -q -i 1. Compare the row remapping sections."
+  - "Remapping failure: yes means the bank ran out of spare rows. A reset can't fix that. What does GPU1's history actually say: any uncorrectable errors, anything pending?"
+  - "GPU0 is the part. Power off, replace GPU0. GPU1 is fine."
+debrief: |
+  GPU0 shows Remapping failure: yes. Every time it hits the bad row the
+  driver tries to retire it and can't, because that stack has no spare rows
+  left. Resets and reboots clear the volatile counters and the job runs for a
+  while, then the same row takes it down again (dmesg says it every time,
+  and the BMC logs an Uncorrectable ECC for GPU0 HBM in the SEL each time).
+  The fix is a new GPU0.
+
+  GPU1 is the red herring. 41 corrected errors over its lifetime and two
+  rows remapped for correctable errors is normal aging: zero uncorrectable
+  errors, nothing pending, no remapping failure. Retiring rows is the
+  system working as designed. Replacing GPU1 would burn a spare for nothing.

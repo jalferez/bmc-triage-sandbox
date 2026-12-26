@@ -167,9 +167,26 @@ def leak_power_off(tx: Tx, node: NodeState, now: datetime, wet: list[str]) -> No
     _power_off(tx, node, now, f"power off by leak response ({', '.join(wet)})", Severity.CRITICAL)
 
 
+def _apply_gpu_remaps(node: NodeState, now: datetime, gpu_id: str | None = None) -> list[str]:
+    """A GPU comes out of reset: pending HBM row remaps get applied. Returns the GPUs fixed."""
+    from triagelab.core.derive import ue_at
+
+    fixed = []
+    for f in node.active_faults("hbm_row_remap"):
+        if (gpu_id and f.target != gpu_id) or now < ue_at(f):
+            continue
+        f.resolved, f.resolved_at = True, now
+        node.system.gpu(f.target).remapped_ue += 1
+        fixed.append(f.target)
+    return fixed
+
+
 def _power_on(tx: Tx, node: NodeState, now: datetime) -> None:
     s = node.system
-    firmware.apply_staged(tx, node, now)  # BIOS/NIC/SSD images go live on a reset
+    firmware.apply_staged(tx, node, now)  # BIOS/NIC/SSD/GPU images go live on a reset
+    _apply_gpu_remaps(node, now)  # the GPUs get reset along with everything else
+    for g in s.gpus:
+        g.reset_at = None
     _plan_boot(node)
     s.power_state = PowerState.ON
     s.power_on_at = now
@@ -349,6 +366,53 @@ def clear_sel(tx: Tx, node: NodeState, now: datetime) -> Result:
     return Result(f"Cleared {n} SEL entries")
 
 
+# GPUs
+
+
+def gpu_reset(tx: Tx, node: NodeState, now: datetime, gpu_id: str) -> Result:
+    """Reset one GPU from the host (sbxgpu reset). The host and the other GPUs keep running."""
+    from triagelab.core.faults import GPU_RESET
+
+    v = derive(node, now)
+    if not v.host_up:
+        raise ActionError("the host OS isn't running, nothing to reset the GPU from")
+    gv = v.gpus.get(gpu_id)
+    if gv is None:
+        raise ActionError(f"no GPU {gpu_id!r}")
+    if gv.lost:
+        raise ActionError(
+            f"{gpu_id} ({gv.bdf[5:]}) isn't answering on PCIe, a GPU reset can't reach it. "
+            "Reboot the host, or power off and reseat it."
+        )
+    key = f"{GPU_RESET}:{gpu_id}"
+    tx.audit(now, "hw", key)
+    fixed = _apply_gpu_remaps(node, now, gpu_id)
+    node.system.gpu(gpu_id).reset_at = now  # volatile counters start over
+    drv = f"sbxgpu {gv.bdf}"
+    lines = [(f"{drv}: {gpu_id}: reset requested", "info")]
+    if fixed:
+        lines.append((f"{drv}: {gpu_id}: HBM row remap applied (1 row), back in service", "info"))
+    elif gv.remap_failed:
+        lines.append(
+            (
+                f"{drv}: {gpu_id}: HBM row remap failed, no spare rows in stack {gv.stack}",
+                "err",
+            )
+        )
+    else:
+        lines.append((f"{drv}: {gpu_id}: reset complete", "info"))
+    for msg, level in lines:
+        sev = Severity.CRITICAL if level == "err" else Severity.OK
+        tx.append_log(
+            LogEntry(log=LogName.DMESG, ts=now, message=msg, severity=sev, data={"level": level})
+        )
+    if fixed:
+        return Result(f"{gpu_id} reset. Pending row remap applied.")
+    if gv.remap_failed:
+        return Result(f"{gpu_id} reset. Row remapping failed: no spare rows left.")
+    return Result(f"{gpu_id} reset.")
+
+
 # hands-on hardware
 
 
@@ -383,10 +447,14 @@ CMOS_BATTERY = "CMOS_BATTERY"
 def hw_describe(node: NodeState) -> dict[str, str]:
     """Part -> what it is and what's on it, for `lab hw parts`."""
     out: dict[str, list[str]] = {}
+    gpus = {g.slot: g for g in node.system.gpus}
     for d in node.pcie.devices:
         if d.slot and d.kind == "endpoint":
             # 0000:3b:00.1 -> 3b:00, so both ports of a card read as one
-            out.setdefault(d.slot, []).append(f"{d.name} (PCIe {d.bdf[5:-2]})")
+            text = f"{d.name} (PCIe {d.bdf[5:-2]})"
+            if d.slot in gpus:
+                text += f", {gpus[d.slot].hbm_gb} GB HBM3 on the package"
+            out.setdefault(d.slot, []).append(text)
     for c in node.system.cpus:
         mem = [m for m in node.system.memory if m.loc.startswith(f"{c.id}_")]
         gb = sum(m.size_gb for m in mem)
@@ -446,5 +514,12 @@ def do_hw(tx: Tx, node: NodeState, now: datetime, act: HwAction, target: str) ->
         )
     if target == CMOS_BATTERY and act is HwAction.REPLACE:
         node.system.rtc_lost = False  # tech sets the clock while they're in there
+    gpu = next((g for g in node.system.gpus if g.slot == target), None)
+    if gpu is not None and act is HwAction.REPLACE:
+        # a new module: new serial, clean HBM history
+        n = int(gpu.serial[-3:]) + 100
+        gpu.serial = f"{gpu.serial[:-3]}{n % 1000:03d}"
+        gpu.remapped_ce = gpu.remapped_ue = gpu.ce_total = gpu.ue_total = 0
+        gpu.reset_at = None
     verb = "Reseated" if act is HwAction.RESEAT else "Replaced"
     return Result(f"{verb} {target}")

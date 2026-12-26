@@ -1,0 +1,48 @@
+id: gpu-fw-gen4
+title: Half speed since the maintenance window
+difficulty: expert
+skills: [gpu, pcie, firmware, redfish]
+par: 10m
+brief: |
+  TICKET 4866  node01  P3
+  Opened by: ML platform team
+
+  Since Monday's maintenance window node01 loads data into the GPUs at about
+  half the speed of the other nodes. Training steps that move a lot of data
+  are slow, the rest is normal. No errors anywhere, all GPUs show healthy,
+  temperatures are fine. Someone already reseated GPU0 on Tuesday, no
+  change. A reboot is fine.
+elapsed: 3d
+events:
+  - at: 0
+    firmware: {component: GPU, version: 1.9.0}
+  - at: 30m
+    power: restart
+  - at: 1d
+    hw: reseat:GPU0
+evidence: [pcie, updates, notes]
+prefer: [firmware:GPU]
+root_cause:
+  choices:
+    - GPU0 is badly seated
+    - the GPU firmware installed in the maintenance window (1.9.0) makes every GPU link train at Gen4
+    - the PCIe risers need replacing
+    - the GPUs are overheating
+  answer: 2
+hints:
+  - "Data going into the GPUs goes over PCIe. lspci -vv -s 1a:00.0: compare LnkCap with LnkSta. Then check the other three GPUs."
+  - "All four GPUs downgraded the same way at once isn't four bad connectors. What changed on Monday? Redfish UpdateService/FirmwareInventory/GPU and the update history."
+  - "Read http://fwrepo.lab/gpu/RELEASE-NOTES.txt, then SimpleUpdate the GPU firmware. It goes live at the next host reset."
+debrief: |
+  lspci shows every GPU link at 16GT/s (downgraded) instead of 32GT/s, all
+  four the same. sbxgpu -q says the same (Current 16 GT/s x16, Max 32 GT/s
+  x16), and dmesg prints it at boot. GPU-to-GPU traffic goes over the GPU
+  fabric, so training itself is fine. Only host-to-GPU copies run at half
+  speed, which matches the ticket.
+
+  One slow link is a seating or riser problem. All four at once, starting
+  on the day of an update, is the update. The update history shows GPU
+  firmware going from 1.8.2 to 1.9.0 in the maintenance window, and the 1.9.1
+  release notes describe exactly this. Flash 1.9.1 (it stages), reboot,
+  every link comes back at 32 GT/s. The reseat on Tuesday was never going to
+  help.

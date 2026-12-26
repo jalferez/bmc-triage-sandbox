@@ -185,6 +185,7 @@ SKILLS: dict[str, str] = {
     "memory": "soldered memory: ECC, training, crashes",
     "pcie": "PCIe links, AER errors, cards and risers",
     "storage": "NVMe drives",
+    "gpu": "GPUs: HBM errors, row remapping, links, thermals",
     "boot": "boot flow: POST, Setup, boot order, UEFI shell",
     "firmware": "firmware versions, release notes, updates",
     "network": "BMC network settings",
@@ -397,6 +398,7 @@ EVIDENCE: dict[str, str] = {
     "updates": "check firmware versions and update history (UpdateService, ipmitool mc info)",
     "notes": "read the release notes on the firmware repo (curl http://fwrepo.lab)",
     "lan": "check the BMC network settings (ipmitool lan print)",
+    "gpu": "check the GPUs (sbxgpu, or Redfish Processors / GPU HBM)",
 }
 
 SEL_READ = {"list", "elist", "get", "save", "writeraw"}
@@ -465,6 +467,8 @@ def evidence_of(channel: str, command: str) -> set[str]:
         out.add("i2c")
     elif tool in ("efibootmgr", "lsblk"):
         out.add("firmware")
+    elif tool == "sbxgpu" and "reset" not in words:
+        out.add("gpu")
     elif tool == "curl" and "fwrepo.lab" in command and "RELEASE-NOTES" in command:
         out.add("notes")
     return out
@@ -483,6 +487,8 @@ _REDFISH_PATHS = [
     ("/TaskService", "updates"),
     ("/LogServices/UpdateHistory", "updates"),
     ("/EthernetInterfaces", "lan"),
+    ("/Processors/GPU", "gpu"),
+    ("_HBM", "gpu"),
 ]
 _REDFISH_CHASSIS = ("/redfish/v1/Systems/1", "/redfish/v1/Chassis/1")
 
@@ -613,6 +619,8 @@ def _fix_text(key: str) -> str:
     if key == faults.AC_CYCLE_FIX:
         return "an AC power cycle"
     act, part = key.split(":", 1)
+    if act == faults.GPU_RESET:
+        return f"a reset of {part}"
     return f"a firmware update of {part}" if act == "firmware" else f"{act} {part}"
 
 
@@ -642,7 +650,8 @@ def grade(
     # parts touched
     touched = [cmd for ch, cmd in audit if ch == "hw"]
     flashed = [cmd for ch, cmd in audit if ch == "fw"]
-    wrong = [k for k in touched if k not in fixes]
+    # a GPU reset that didn't help costs nothing: no part, no downtime
+    wrong = [k for k in touched if k not in fixes and not k.startswith(faults.GPU_RESET)]
     for k in wrong[:3]:
         g.lines.append(Line(-10, f"{_fix_text(k)} didn't fix anything", "wrong_part"))
     if len(wrong) > 3:

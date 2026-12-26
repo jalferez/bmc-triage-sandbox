@@ -24,7 +24,8 @@ KERNEL_START_S = 3.2
 # i2c driver name per device model, and what it prints when it binds
 _I2C_DRIVERS = {
     "SBX-VMON12": ("sbx-vmon", "voltage monitor, 12 channels"),
-    "SBX-PS1200-PMBUS": ("sbx-pmbus", "PMBus PSU, SBX-PS1200"),
+    "SBX-PS3200-PMBUS": ("sbx-pmbus", "PMBus PSU, SBX-PS3200"),
+    "SBX-GPU-SMB": ("sbx-gpumon", "GPU management controller (temps, power, HBM errors)"),
     "SBX-TMP-A": ("sbx-tmp", "temperature sensor"),
     "SBX-EE256": ("at24", "256 byte EEPROM, read-only"),
     "SBX-LEAK6": ("sbx-leak", "leak detection controller, 6 rope inputs"),

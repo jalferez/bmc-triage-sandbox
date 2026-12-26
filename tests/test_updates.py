@@ -30,7 +30,7 @@ def version(rf, comp):
 
 def test_inventory_lists_every_part(rf):
     ids = [m["@odata.id"].rsplit("/", 1)[1] for m in rf.get(INV, auth=ADMIN).json()["Members"]]
-    assert ids == ["BMC", "BIOS", "PSU1", "PSU2", "NIC", "NVME"]
+    assert ids == ["BMC", "BIOS", "PSU1", "PSU2", "NIC", "NVME", "GPU"]
     assert version(rf, "BMC") == "1.4.2-sandbox"
     assert version(rf, "BIOS") == "SBX-BIOS 2.3.1"
 
@@ -80,8 +80,8 @@ def test_bios_update_waits_for_a_reset(rf, clk):
 
 
 def test_psu_updates_one_at_a_time(rf, clk):
-    assert update(rf, "psu/sbx-ps1200-2.10.hex", ["PSU1"]).status_code == 202
-    r = update(rf, "psu/sbx-ps1200-2.10.hex", ["PSU2"])
+    assert update(rf, "psu/sbx-ps3200-2.10.hex", ["PSU1"]).status_code == 202
+    r = update(rf, "psu/sbx-ps3200-2.10.hex", ["PSU2"])
     assert r.status_code == 409
     assert "one at a time" in r.json()["error"]["message"]
     clk.advance(30)  # flashing: PSU1 output off, redundancy lost
@@ -95,7 +95,7 @@ def test_psu_updates_one_at_a_time(rf, clk):
 
 
 def test_bad_updates(rf):
-    assert update(rf, "psu/sbx-ps1200-2.10.hex").status_code == 400  # which PSU?
+    assert update(rf, "psu/sbx-ps3200-2.10.hex").status_code == 400  # which PSU?
     assert update(rf, "bmc/sbx-bmc-1.4.2.img").status_code == 400  # already on it
     assert update(rf, "bios/sbx-bmc-1.5.1.img", ["BIOS"]).status_code == 202  # 404 on the repo
     tasks = rf.get(f"{V1}/TaskService/Tasks", auth=ADMIN).json()["Members"]

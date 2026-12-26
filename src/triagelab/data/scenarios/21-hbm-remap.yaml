@@ -1,0 +1,45 @@
+id: hbm-remap
+title: Uncorrectable error on GPU3, no reboots allowed
+difficulty: hard
+skills: [gpu, memory, judgment]
+par: 10m
+no_downtime: true
+brief: |
+  TICKET 4844  node01  P2
+  Opened by: ML platform team
+
+  Our job on node01 crashed at 03:00 with "uncorrectable memory error on
+  its GPU" (GPU3). We tried to restart it and the driver refuses to put work
+  on GPU3. The node also runs the dataset cache for the whole rack, so no
+  reboots, no power off unless there's really no other way. Do we need a new
+  GPU?
+elapsed: 9h
+events:
+  - at: 0
+    fault: {type: hbm_row_remap, target: GPU3, params: {ce_per_min: 0.05, ue_after_s: 21600}}
+evidence: [gpu, dmesg]
+prefer: [gpu-reset:GPU3]
+root_cause:
+  choices:
+    - GPU3's HBM is failing and the GPU has to be replaced
+    - one HBM row went bad; the GPU marked it for remapping, which takes effect at the next GPU reset
+    - the job ran out of GPU memory
+    - GPU3 overheated
+  answer: 2
+hints:
+  - "sbxgpu -q -i 3: look at the ECC counts and the Row remapping section."
+  - "Pending means a spare row is waiting to replace the bad one. Remapping failure: no means there were spare rows to use."
+  - "A GPU can be reset on its own from the host: sbxgpu reset -i 3. Nothing else goes down."
+debrief: |
+  dmesg tells it in order: one uncorrectable HBM error on GPU3, contained
+  (only the job using that memory died, the node stayed up), then "row
+  remapping pending, takes effect at the next GPU reset" and "GPU needs a
+  reset before it takes new work". sbxgpu -q -i 3 shows Pending: yes and
+  Remapping failure: no, so the GPU had a spare row to swap in.
+
+  A row going bad once in a while is normal wear for HBM. Remapping is how
+  the GPU fixes it for good: the bad row is retired and a spare takes its
+  place. It just needs a GPU reset to apply. sbxgpu reset -i 3 does that in
+  seconds, with the host and the other GPUs still running. A reboot would
+  work too but takes the cache down, and replacing the GPU is a part you
+  didn't need. Replace only when remapping fails or keeps happening.

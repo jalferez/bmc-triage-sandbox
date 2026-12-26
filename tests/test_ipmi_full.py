@@ -67,6 +67,7 @@ def test_i2c_buses_and_dump(sh):
         "i2c-4",
         "i2c-5",
         "i2c-6",
+        "i2c-7",
     ]
     _, out = sh("bmc", "i2cdump -y -f 6 0x50")
     assert "Sandbox Compute Node SCN-1" in _ascii(out)

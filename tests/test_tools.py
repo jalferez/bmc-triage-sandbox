@@ -35,7 +35,7 @@ def test_sdr_and_sensor(sh):
     code, out = sh("bmc", "ipmitool sdr elist full")
     assert code == 0
     assert "Inlet Temp       | 01h | ok  |   7.1 | 24 degrees C" in out
-    assert len(out.strip().splitlines()) == 42
+    assert len(out.strip().splitlines()) == 54
     assert "RPM" not in out  # no fans on this node
     _, out = sh("bmc", "ipmitool -I lanplus -H 192.0.2.10 -U admin -P admin sensor")
     assert "Coolant Flow" in out and "L/min" in out
