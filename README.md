@@ -10,8 +10,7 @@ logs. Something breaks, and you track it down the way you would on a real
 box, with `ipmitool`, Redfish over `curl`, `lspci`, `i2cdetect` and `dmesg`.
 Then you fix it and get graded on how you got there.
 
-I'm building this to get better at hardware triage, and to give other people
-a place to practice it too.
+I'm building this to get better at hardware triage and to keep my programming and scripting skills on point, while giving other people a place to practice both as well.
 
 ## Install
 
