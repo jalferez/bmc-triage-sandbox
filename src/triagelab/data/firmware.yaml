@@ -90,12 +90,12 @@ families:
     releases:
       - version: "2.01"
         date: 2024-10-02
-        image: sbx-ps1200-2.01.hex
+        image: sbx-ps3200-2.01.hex
         notes: |
           - Shipping firmware.
       - version: "2.10"
         date: 2025-11-17
-        image: sbx-ps1200-2.10.hex
+        image: sbx-ps3200-2.10.hex
         notes: |
           - Better current sharing at light load.
           - The PSU turns its output off while it flashes. Update one PSU at a
@@ -148,3 +148,36 @@ families:
         image: nv4-1.2.3.fw
         notes: |
           - SMART: more accurate temperature reporting.
+
+  gpu:
+    name: SX-40 GPU firmware
+    targets: [GPU]
+    apply: host_reset
+    flash_s: 120
+    releases:
+      - version: 1.8.2
+        date: 2025-07-21
+        image: sx40-1.8.2.fw
+        notes: |
+          - Shipping firmware.
+          - HBM: row remapping on uncorrectable errors, applied at the next GPU reset.
+      - version: 1.9.0
+        date: 2026-01-12
+        image: sx40-1.9.0.fw
+        notes: |
+          - Power: faster response to power cap changes from the BMC.
+          - Thermal: slowdown point reported over the management interface.
+          - All four GPUs are flashed together, one image for the whole baseboard.
+        issue:
+          fault: gpu_pcie_gen
+          target: ALL
+          params: {speed_gts: 16.0}
+      - version: 1.9.1
+        date: 2026-02-03
+        image: sx40-1.9.1.fw
+        notes: |
+          - Fixed: on boards with the Gen5 retimer rev A, every GPU link trains at
+            16 GT/s (Gen4) instead of 32 GT/s after updating to 1.9.0. Host-to-GPU
+            copies run at about half speed, jobs that move a lot of data slow down.
+            Nothing is logged as an error. Introduced in 1.9.0. Update to 1.9.1.
+          - Everything in 1.9.0.

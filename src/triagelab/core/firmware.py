@@ -44,6 +44,7 @@ COMPONENTS = {
     "PSU2": "psu",
     "NIC": "nic",
     "NVME": "nvme",
+    "GPU": "gpu",
 }
 # boot order Setup defaults give you: network first, the OS disk last
 DEFAULT_BOOT_ORDER = [1, 2, 3, 4, 0]

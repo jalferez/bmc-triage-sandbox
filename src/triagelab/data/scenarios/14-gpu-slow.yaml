@@ -1,0 +1,42 @@
+id: gpu-slow
+title: Training got slower, nothing is down
+difficulty: medium
+skills: [gpu, cooling, sensors]
+par: 8m
+brief: |
+  TICKET 4821  node01  P3
+  Opened by: ML platform team
+
+  Our training job on node01 is taking about 25% longer per step than the
+  same job on the other nodes in the rack, starting sometime yesterday. No
+  crashes, no errors in our logs, all four GPUs are there. Same code, same
+  data. Please look at the hardware before we start blaming the software.
+elapsed: 20h
+events:
+  - at: 0
+    fault: {type: coolant_flow_low, target: GPU1_PLATE, params: {tau_s: 900}}
+evidence: [gpu, sensors]
+prefer: [replace:GPU1_PLATE]
+root_cause:
+  choices:
+    - the rear quick disconnects are half seated, the whole loop is starved
+    - GPU1's cold plate is clogged, so GPU1 overheats and slows itself down
+    - GPU1 is failing and needs replacing
+    - the job's data loader is the bottleneck
+  answer: 2
+hints:
+  - "In a job spread over four GPUs, every step waits for the slowest one. Is one GPU different? Run sbxgpu on the host."
+  - "Look at clocks, power and temperature per GPU. Then on the BMC: ipmitool sdr elist | grep GPU, and the coolant loop (ipmitool sdr type 'Cooling Device')."
+  - "One GPU hot while the loop's flow and pressure look fine points at that GPU's own cold plate, not the GPU and not the loop. Power off first."
+debrief: |
+  sbxgpu shows GPU1 in thermal slowdown: about 90 C, 1155 MHz instead of
+  1980, and a lot less power than its neighbours. The other three GPUs are
+  happy, and the job runs at the speed of its slowest GPU, so the whole job
+  slows down. Nothing crashed, so nothing showed up in the job's logs.
+
+  On the BMC, GPU1 Temp crossed its warning and critical thresholds in the
+  SEL. The coolant loop is fine: flow dipped a little but is still in range,
+  pressure is normal, the other GPUs and both CPUs are at their usual temps.
+  A starved loop (rear quick disconnects) would heat everything up. One hot
+  GPU with a healthy loop is that GPU's cold plate. The GPU itself is fine,
+  it's protecting itself. Replace GPU1_PLATE with the host off.

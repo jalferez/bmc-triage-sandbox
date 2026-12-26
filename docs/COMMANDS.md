@@ -164,6 +164,10 @@ tools the BMC doesn't have (`lspci`, `dmesg`, `dmidecode`, ...) say
 | `edac-util` | Memory: corrected/uncorrected ECC error counts per location (`CPU0_MEM0` ...), since this boot. Prints only the ones with errors |
 | `edac-util -v` | Every location, including the ones at zero |
 | `edac-util -s` | Are the EDAC drivers loaded |
+| `sbxgpu` | The four GPUs, one line each: bus, temps, power, clocks, HBM errors, row remapping, state. Ends with the training job's status |
+| `sbxgpu -q [-i N]` | Everything about one GPU (or all): firmware, PCIe link now vs max, ECC since reset and lifetime, row remapping (pending, failure) |
+| `sbxgpu topo` | How the GPUs link to each other (the GPU fabric) and which CPU each one hangs off |
+| `sbxgpu reset -i N` | Reset one GPU with the host up. Applies a pending row remap. Fails on a GPU that's off the bus |
 | `systemctl reboot --firmware-setup` | Reboot and stop in Setup |
 | `reboot` / `shutdown -r now` | Restart (session drops) |
 | `poweroff` / `shutdown -h now` | Power off (session drops) |
@@ -373,8 +377,9 @@ A chip that doesn't answer gives `Error: Read failed` (or `XX` in i2cdump).
 | `SBX-VMON12` (voltage monitor) | `0x02` P12V, `0x03` P5V, `0x04` P3V3, `0x05` P3V3 STBY, `0x06` P1V8, `0x07` P1V05, `0x08`/`0x09` CPU0/1 VDDQ, `0x0a` VBAT, each volts × 20 |
 | `SBX-CLM` (coolant loop monitor) | `0x10` flow in L/min × 10, `0x11` pressure in (kPa), `0x12` pressure out (kPa), `0x13` coolant in temp, `0x14` coolant out temp |
 | `SBX-LEAK6` (leak detection) | `0x00` wet mask (bit per channel), `0x01` open-cable mask, `0x02` channel count, `0x03` enabled mask, `0x04` response (1 = power off), `0x10`-`0x15` sense level per channel: `0xf0` dry, `0x12` wet, `0xff` open |
-| `SBX-PS1200-PMBUS` (PSU) | PMBus: `0x20` VOUT_MODE, `0x79` STATUS_WORD, `0x7a` STATUS_VOUT, `0x88` READ_VIN, `0x89` READ_IIN, `0x8b` READ_VOUT (PSU Vout), `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT, `0x97` READ_PIN, `0x98` PMBUS_REVISION. LINEAR11 words except VOUT (LINEAR16, exponent from VOUT_MODE) |
+| `SBX-PS3200-PMBUS` (PSU) | PMBus: `0x20` VOUT_MODE, `0x79` STATUS_WORD, `0x7a` STATUS_VOUT, `0x88` READ_VIN, `0x89` READ_IIN, `0x8b` READ_VOUT (PSU Vout), `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT, `0x97` READ_PIN, `0x98` PMBUS_REVISION. LINEAR11 words except VOUT (LINEAR16, exponent from VOUT_MODE) |
 | `SBX-VR12-PMBUS` (CPU regulator) | PMBus: `0x20` VOUT_MODE (`0x17` = 2^-9), `0x8b` READ_VOUT, `0x8c` READ_IOUT (the PSU Iout sensor), `0x8d` READ_TEMPERATURE_1 (PSU Temp), `0x96` READ_POUT |
+| `SBX-GPU-SMB` (GPU management) | `0x00` GPU temp, `0x01` HBM temp (°C), `0x02`/`0x03` power in W (low, high byte), `0x04`/`0x05` power cap, `0x10` status bits: `0x01` thermal slowdown, `0x04` row remap pending, `0x08` remapping failed, `0x10` PCIe link down, `0x20` needs a reset. `0x11` rows remapped (correctable), `0x12` rows remapped (uncorrectable), `0x14`/`0x15` lifetime CE, `0x16` lifetime UE, `0x20` GPU index, `0x21` HBM size in GB |
 | `SBX-RTC` | BCD: `0x00` sec, `0x01` min, `0x02` hour, `0x03` weekday, `0x04` day, `0x05` month, `0x06` year |
 | `SBX-EE256` (FRU EEPROM) | IPMI FRU format: common header, chassis/board/product areas. Read only |
 
@@ -393,8 +398,8 @@ exponent `-2`, mantissa `920` → 230 V.
 | 1 | bmc-i2c-1-power | 0x40 | SBX-VMON12 | Board voltage monitor (12V, 5V, 3.3V, standby, 1.8V, 1.05V, VDDQ, VBAT) |
 | | | 0x50 | SBX-EE256 | PSU1 FRU EEPROM (FRU 2) |
 | | | 0x51 | SBX-EE256 | PSU2 FRU EEPROM (FRU 3) |
-| | | 0x58 | SBX-PS1200-PMBUS | PSU1 PMBus |
-| | | 0x59 | SBX-PS1200-PMBUS | PSU2 PMBus |
+| | | 0x58 | SBX-PS3200-PMBUS | PSU1 PMBus |
+| | | 0x59 | SBX-PS3200-PMBUS | PSU2 PMBus |
 | 2 | bmc-i2c-2-riser | 0x4a | SBX-TMP-A | Riser1 temperature |
 | | | 0x51 | SBX-EE256 | Riser1 FRU EEPROM (FRU 4) |
 | 3 | bmc-i2c-3-sensors | 0x48 | SBX-TMP-A | Inlet temperature (front IO board) |
@@ -406,6 +411,7 @@ exponent `-2`, mantissa `920` → 230 V.
 | | | 0x3a | SBX-CLM | Coolant loop monitor on the manifold (flow, pressure, temps) |
 | 6 | bmc-i2c-6-mainboard | 0x50 | SBX-EE256 | Mainboard FRU EEPROM (FRU 0) |
 | | | 0x68 | SBX-RTC | Real-time clock |
+| 7 | bmc-i2c-7-gpu | 0x44-0x47 | SBX-GPU-SMB | GPU0-GPU3 management controllers (temps, power, HBM error flags). Powered with the host |
 
 ### Host SMBus
 
@@ -415,7 +421,7 @@ exponent `-2`, mantissa `920` → 230 V.
 
 ### Sensors
 
-42 analog sensors. Normal readings below are for a healthy node with the host on.
+54 analog sensors. Normal readings below are for a healthy node with the host on.
 
 | Name | Number | Source | Normal |
 |---|---|---|---|
@@ -434,13 +440,16 @@ exponent `-2`, mantissa `920` → 230 V.
 | VBAT | 0x1a | i2c-1 0x40 | 3.02 V (CMOS battery) |
 | Coolant Flow | 0x30 | i2c-5 0x3a | 1.6 L/min |
 | Coolant Press In / Out | 0x31 / 0x32 | i2c-5 0x3a | 180 / 150 kPa |
-| PSU1 Vin / PSU1 Pin | 0x50 / 0x51 | i2c-1 0x58 | 230 V / ~212 W |
-| PSU2 Vin / PSU2 Pin | 0x52 / 0x53 | i2c-1 0x59 | 231 V / ~208 W |
-| PSU1 Iout / PSU2 Iout | 0x54 / 0x55 | PMBus | ~16.5 A |
-| PSU1 Temp / PSU2 Temp | 0x56 / 0x57 | PMBus | 34 / 35 °C |
+| PSU1 Vin / PSU1 Pin | 0x50 / 0x51 | i2c-1 0x58 | 230 V / ~1330 W |
+| PSU2 Vin / PSU2 Pin | 0x52 / 0x53 | i2c-1 0x59 | 231 V / ~1320 W |
+| PSU1 Iout / PSU2 Iout | 0x54 / 0x55 | PMBus | ~103 A |
+| PSU1 Temp / PSU2 Temp | 0x56 / 0x57 | PMBus | 39 / 40 °C |
 | PSU1 Vout / PSU2 Vout | 0x5b / 0x5c | PMBus READ_VOUT | 12.05 V |
 | CPU0 Power / CPU1 Power | 0x58 / 0x59 | CPU | 145 / 138 W |
-| Total Power | 0x5a | PSU1 Pin + PSU2 Pin | ~420 W |
+| Total Power | 0x5a | PSU1 Pin + PSU2 Pin | ~2650 W |
+| GPU0-GPU3 Temp | 0x60-0x63 | i2c-7 0x44-0x47 reg 0x00 | 53-56 °C, slowdown at 88, critical 90 |
+| GPU0-GPU3 HBM Temp | 0x64-0x67 | i2c-7 0x44-0x47 reg 0x01 | 60-63 °C, critical 95 |
+| GPU0-GPU3 Power | 0x68-0x6b | i2c-7 0x44-0x47 reg 0x02 | ~520 W each (88 W idle), cap 700 W |
 
 Discrete sensors (in `sdr elist compact`): PSU1/PSU2 Status, PSU Redundancy,
 Cooling Status, Leak CPU0 Plate, Leak CPU1 Plate, Leak VR Plate, Leak
@@ -449,8 +458,8 @@ POST Status, Intrusion, Watchdog2.
 
 ### Liquid cooling
 
-No fans. Both CPUs and the VR/memory area sit under cold plates fed by a
-manifold, which connects to the rack's coolant loop through the rear quick
+No fans. Both CPUs, all four GPUs and the VR/memory area sit under cold plates
+fed by a manifold, which connects to the rack's coolant loop through the rear quick
 disconnects. A coolant loop monitor on the manifold reports flow, pressure and
 temperature. Six rope leak sensors run under the plates, the manifold, the
 quick disconnects and along the drip tray.
@@ -463,6 +472,7 @@ that to log only in Setup (Server Mgmt).
 |---|---|---|
 | `CPU0_PLATE`, `CPU1_PLATE` | CPU cold plates | no |
 | `VR_PLATE` | Cold plate over the VRs and memory | no |
+| `GPU0_PLATE`-`GPU3_PLATE` | GPU cold plates (GPU and its HBM) | no |
 | `MANIFOLD` | Coolant manifold (the loop monitor sits on it) | no |
 | `REAR_QD` | Rear quick disconnects to the rack loop | no |
 | `LEAK_HARNESS` | Cable harness for the leak sensors | no |
@@ -477,6 +487,13 @@ that to log only in Setup (Server Mgmt).
 | 18:00.0 | SLOT3 | SR-8 RAID controller | Gen4 x8 |
 | 3b:00.0 / 3b:00.1 | SLOT2 | NX-100 2-port 100GbE | Gen4 x16 |
 | 5e:00.0 | SLOT1 | NV-4 NVMe SSD | Gen4 x4 |
+| 1a:00.0 (port 19:00.0) | GPU0 | SX-40 Accelerator, on CPU0 | Gen5 x16 |
+| 3d:00.0 (port 3c:00.0) | GPU1 | SX-40 Accelerator, on CPU0 | Gen5 x16 |
+| 9b:00.0 (port 9a:00.0) | GPU2 | SX-40 Accelerator, on CPU1 | Gen5 x16 |
+| bc:00.0 (port bb:00.0) | GPU3 | SX-40 Accelerator, on CPU1 | Gen5 x16 |
+
+The GPUs also link to each other over the GPU fabric on the baseboard (`sbxgpu
+topo`). That isn't PCIe and doesn't show in lspci.
 
 ### POST codes
 
@@ -490,7 +507,7 @@ See [post-codes.md](post-codes.md).
 |---|---|---|
 | `pcie_link_degrade` | `SLOT1`-`SLOT3` | Link trains at lower width/speed, correctable AER errors in dmesg. POST, Setup, the UEFI shell (`pci -i`) and the kernel all show the reduced link. Fix: reseat (host off) |
 | `i2c_device_dead` | `BUS:ADDR`, e.g. `3:0x48` | Chip stops answering: probe failure in the BMC boot log, `--` in i2cdetect, read errors, sensor `na`. A missing temperature or coolant input puts the BMC in failsafe (CPU power capped). Fix: replace the part it sits on (host off) |
-| `coolant_flow_low` | `REAR_QD`, `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE` | `REAR_QD`: flow goes critical, inlet pressure drops, coolant out temp climbs, both CPUs heat up and throttle, failsafe power cap. A clogged plate: small flow drop (Flow Low), pressure in up and out down, only the parts under that plate heat up. Fix: reseat `REAR_QD`, replace a plate (host off) |
+| `coolant_flow_low` | `REAR_QD`, `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `GPU0_PLATE`-`GPU3_PLATE` | `REAR_QD`: flow goes critical, inlet pressure drops, coolant out temp climbs, both CPUs heat up and throttle, failsafe power cap. A clogged plate: small flow drop (Flow Low), pressure in up and out down, only the parts under that plate heat up. Fix: reseat `REAR_QD`, replace a plate (host off) |
 | `coolant_leak` | `CPU0_PLATE`, `CPU1_PLATE`, `VR_PLATE`, `MANIFOLD`, `REAR_QD` | The leak sensor under that part goes wet, the SEL and `sbx-leakd` log it, the BMC cuts host power after 20 s, then the drip tray sensor trips too. Power on is blocked while it's wet. Fix: replace the leaking part |
 | `leak_sensor_fault` | where a leak sensor sits: `CPU0_PLATE` ... `TRAY` | `-p mode=short` (default): false leak alarm while flow, pressure and the drip tray all look fine. `-p mode=open`: "Sensor Failure (cable open)". Fix: reseat or replace `LEAK_HARNESS` |
 | `psu_ac_lost` | `PSU1`, `PSU2` | PSU input gone (cord or feed): SEL "Power Supply AC lost" and "Redundancy Lost", Vin 0 V, PMBus STATUS_WORD 0x2848, the other PSU carries the whole load. Host stays up. Fix: reseat the PSU (hot-swap) |
@@ -500,6 +517,10 @@ See [post-codes.md](post-codes.md).
 | `sensor_stuck` | an I2C sensor id, e.g. `riser1_temp` (`lab debug state chassis` lists them) | The reading freezes at `-p value=N` (default: whatever it reads now), no jitter at all. With `-p chip_ok=true` the chip itself is fine and `i2cget` shows the real value, which points at the BMC, not the hardware. Fix: replace the part the chip is on (a firmware bug that causes this goes away with the update that fixes it) |
 | `pcie_fatal` | `SLOT1`-`SLOT3` | `-p crash_after_s=N` (default 1200) after every boot: AER fatal error in dmesg, SEL "Bus Fatal Error", OS stop, watchdog reset, BERT record on the next boot. `-p part=RISER1` puts the real fault on the riser, so swapping the card doesn't help. Fix: replace the slot's card, or `RISER1` (host off) |
 | `cmos_battery` | `CMOS_BATTERY` | VBAT reads low (`-p volts=2.31`). Nothing else until the box loses AC: then the BIOS loads defaults ("CMOS checksum error" in POST), the clock resets to 2025-01-01 and the boot order is lost. Fix: replace the battery, then put the settings back |
+| `gpu_off_bus` | `GPU0`-`GPU3` | `-p drop_after_s=N` (default 900) after every boot the GPU stops answering on PCIe: dmesg "fallen off the bus", root port Link Down, `lspci` rev ff, `sbxgpu` shows LOST and the job dies. The BMC still reads its temps over i2c-7. A reboot brings it back for a while. Fix: reseat (host off), or replace |
+| `hbm_row_remap` | `GPU0`-`GPU3` | Correctable HBM errors (`ce_per_min`), then one uncorrectable error at `ue_after_s`: job killed, row remap pending, GPU needs a reset. SEL Uncorrectable ECC for that GPU's HBM. Fix: `sbxgpu reset -i N` (no downtime), a host reboot, or replace |
+| `hbm_remap_failure` | `GPU0`-`GPU3` | Like a row remap, but the stack has no spare rows: remapping fails, and the error comes back `ue_every_s` after every reset or reboot. Fix: replace the GPU (host off) |
+| `gpu_pcie_gen` | `ALL` | Every GPU link trains at `speed_gts` (default 16, Gen4) instead of 32. No errors anywhere. Comes from GPU firmware 1.9.0. Fix: GPU firmware 1.9.1 and a reboot |
 | `psu_output_fail` | `PSU1`, `PSU2` | The PSU's 12 V output sags (`sag_v`, `tau_s`): Predictive Failure under `warn_v`, then the PSU shuts itself off at `trip_v` (PMBus STATUS_VOUT undervoltage). Vin stays normal, so it isn't the cord. The other PSU carries the load. Fix: replace the PSU (hot-swap) |
 
 Examples:
@@ -509,6 +530,8 @@ lab fault inject pcie_link_degrade SLOT2 -p width=8 -p speed_gts=16
 lab fault inject coolant_flow_low REAR_QD
 lab fault inject coolant_leak MANIFOLD
 lab fault inject leak_sensor_fault TRAY -p mode=short
+lab fault inject hbm_row_remap GPU3 -p ue_after_s=60
+lab fault inject coolant_flow_low GPU1_PLATE
 ```
 
 ---

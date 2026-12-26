@@ -133,7 +133,7 @@ def test_shell_map_ls_type(node_store, sh, clk):
     )
     assert how == "detach"
     assert "FS0: Alias(s):HD0a0b:;BLK1:" in out
-    assert "PciRoot(0x3)/Pci(0x0,0x0)/Pci(0x0,0x0)/NVMe(0x1," in out
+    assert "PciRoot(0x5)/Pci(0x0,0x0)/Pci(0x0,0x0)/NVMe(0x1," in out
     assert "Directory of: FS0:\\EFI\\sandbox\\" in out and "shimx64.efi" in out
     assert "menuentry 'Sandbox Linux 6.8.0-sbx'" in out
     assert out.rstrip().endswith("fs0:\\")

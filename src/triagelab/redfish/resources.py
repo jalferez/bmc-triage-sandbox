@@ -182,8 +182,23 @@ def pcie_health(fns: list[PcieDevice]) -> tuple[str, str]:
     return "Enabled", worst(*(f.status.value for f in fns))
 
 
+def gpu_health(node: NodeState, view: View, gpu_id: str) -> tuple[str, str]:
+    """(State, Health) of one GPU as the BMC reports it."""
+    gv = view.gpus[gpu_id]
+    if node.system.power_state is not PowerState.ON:
+        return "StandbyOffline", "OK"
+    if gv.lost:
+        return "UnavailableOffline", "Critical"
+    if gv.remap_failed:
+        return "Enabled", "Critical"
+    if gv.needs_reset or gv.slowdown:
+        return "Enabled", "Warning"
+    return "Enabled", "OK"
+
+
 def system_health(node: NodeState, view: View) -> str:
     parts = [h for _, h in mem_health(node, view).values()]
+    parts += [gpu_health(node, view, g.id)[1] for g in node.system.gpus]
     parts += [pcie_health(fns)[1] for fns in pcie_groups(view).values()]
     if view.throttling or view.failsafe:
         parts.append("Warning")
@@ -265,14 +280,49 @@ def processors(node: NodeState) -> dict:
         f"{SYS}/Processors",
         "ProcessorCollection.ProcessorCollection",
         "Processors Collection",
-        [f"{SYS}/Processors/{c.id}" for c in node.system.cpus],
+        [f"{SYS}/Processors/{c.id}" for c in node.system.cpus]
+        + [f"{SYS}/Processors/{g.id}" for g in node.system.gpus],
     )
+
+
+def _gpu_processor(node: NodeState, view: View, gpu_id: str) -> dict | None:
+    g = next((x for x in node.system.gpus if x.id == gpu_id), None)
+    if g is None:
+        return None
+    gv = view.gpus[g.id]
+    state, health = gpu_health(node, view, g.id)
+    reasons = ["ThermalLimit"] if gv.slowdown else []
+    return {
+        "@odata.id": f"{SYS}/Processors/{g.id}",
+        "@odata.type": "#Processor.v1_18_0.Processor",
+        "Id": g.id,
+        "Name": f"GPU {g.id[-1]}",
+        "ProcessorType": "GPU",
+        "Manufacturer": VENDOR,
+        "Model": g.model,
+        "SerialNumber": g.serial,
+        "FirmwareVersion": firmware.installed(node, "GPU"),
+        "MaxSpeedMHz": 1980,
+        "OperatingSpeedMHz": gv.clock_mhz,
+        "Throttled": gv.slowdown,
+        "ThrottleCauses": reasons,
+        "ProcessorMemory": [
+            {"CapacityMiB": g.hbm_gb * 1024, "MemoryType": "HBM3", "IntegratedMemory": True}
+        ],
+        "Location": service_label(g.id),
+        "Status": status(state, health),
+        "Links": {
+            "PCIeDevice": link(f"{SYS}/PCIeDevices/{g.slot}"),
+            "Memory": [link(f"{SYS}/Memory/{g.id}_HBM")],
+            "ConnectedProcessors": [link(f"{SYS}/Processors/{g.cpu}")],
+        },
+    }
 
 
 def processor(node: NodeState, view: View, cpu_id: str) -> dict | None:
     cpu = next((c for c in node.system.cpus if c.id == cpu_id), None)
     if cpu is None:
-        return None
+        return _gpu_processor(node, view, cpu_id)
     on = node.system.power_state is PowerState.ON
     throttled = cpu.id in view.throttling
     threads = cpu.cores * (2 if node.system.firmware.hyperthreading else 1)
@@ -304,8 +354,79 @@ def memory_collection(node: NodeState) -> dict:
         f"{SYS}/Memory",
         "MemoryCollection.MemoryCollection",
         "Memory Module Collection",
-        [f"{SYS}/Memory/{d.loc}" for d in node.system.memory],
+        [f"{SYS}/Memory/{d.loc}" for d in node.system.memory]
+        + [f"{SYS}/Memory/{g.id}_HBM" for g in node.system.gpus],
     )
+
+
+def _hbm_gpu(node: NodeState, mem_id: str):
+    return next((g for g in node.system.gpus if f"{g.id}_HBM" == mem_id), None)
+
+
+def _hbm(node: NodeState, view: View, mem_id: str) -> dict:
+    g = _hbm_gpu(node, mem_id)
+    assert g is not None
+    gv = view.gpus[g.id]
+    state, _ = gpu_health(node, view, g.id)
+    health = "Critical" if gv.remap_failed else "Warning" if gv.remap_pending else "OK"
+    if state == "StandbyOffline":
+        health = "OK"
+    return {
+        "@odata.id": f"{SYS}/Memory/{mem_id}",
+        "@odata.type": "#Memory.v1_17_0.Memory",
+        "Id": mem_id,
+        "Name": f"{g.id} HBM",
+        "DeviceLocator": mem_id,
+        "MemoryDeviceType": "HBM3",
+        "MemoryType": "DRAM",
+        "BaseModuleType": "Die",
+        "CapacityMiB": g.hbm_gb * 1024,
+        "ErrorCorrection": "SingleBitECC",
+        "Manufacturer": VENDOR,
+        "Location": service_label(g.id),
+        "Status": status(state, health),
+        "Links": {"Processors": [link(f"{SYS}/Processors/{g.id}")]},
+        "Metrics": link(f"{SYS}/Memory/{mem_id}/MemoryMetrics"),
+    }
+
+
+def _hbm_metrics(node: NodeState, view: View, mem_id: str) -> dict:
+    g = _hbm_gpu(node, mem_id)
+    assert g is not None
+    gv = view.gpus[g.id]
+    return {
+        "@odata.id": f"{SYS}/Memory/{mem_id}/MemoryMetrics",
+        "@odata.type": "#MemoryMetrics.v1_7_0.MemoryMetrics",
+        "Id": "MemoryMetrics",
+        "Name": f"Memory Metrics for {g.id} HBM",
+        "CurrentPeriod": {
+            "CorrectableECCErrorCount": gv.ce,
+            "UncorrectableECCErrorCount": gv.ue,
+        },
+        "LifeTime": {
+            "CorrectableECCErrorCount": gv.ce_agg,
+            "UncorrectableECCErrorCount": gv.ue_agg,
+        },
+        "HealthData": {
+            "AlarmTrips": {
+                "CorrectableECCError": gv.ce > 0,
+                "UncorrectableECCError": gv.ue > 0,
+                "AddressParityError": False,
+                "SpareBlock": gv.remap_failed,
+                "Temperature": False,
+            }
+        },
+        "Oem": {
+            "Sandbox": {
+                "RowRemapping": {
+                    "CorrectableRows": g.remapped_ce,
+                    "UncorrectableRows": g.remapped_ue,
+                    "Pending": gv.remap_pending,
+                    "Failure": gv.remap_failed,
+                }
+            }
+        },
+    }
 
 
 def _ue_count(node: NodeState, slot: str) -> int:
@@ -320,6 +441,8 @@ def _ue_count(node: NodeState, slot: str) -> int:
 
 
 def memory(node: NodeState, view: View, slot: str) -> dict | None:
+    if _hbm_gpu(node, slot):
+        return _hbm(node, view, slot)
     d = next((x for x in node.system.memory if x.loc == slot), None)
     if d is None:
         return None
@@ -353,6 +476,8 @@ def memory(node: NodeState, view: View, slot: str) -> dict | None:
 
 
 def memory_metrics(node: NodeState, view: View, slot: str) -> dict | None:
+    if _hbm_gpu(node, slot):
+        return _hbm_metrics(node, view, slot)
     if slot not in {d.loc for d in node.system.memory}:
         return None
     ce = view.ecc.get(slot, 0)

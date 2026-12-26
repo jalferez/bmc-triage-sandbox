@@ -25,6 +25,7 @@ _NAMES = {
     "PSU2": "PSU2 Firmware",
     "NIC": "NX-100 NIC Firmware (SLOT2)",
     "NVME": "NV-4 NVMe SSD Firmware (SLOT1)",
+    "GPU": "SX-40 GPU Firmware (GPU0-GPU3)",
 }
 _RELATED = {
     "BMC": MGR,
@@ -33,8 +34,14 @@ _RELATED = {
     "PSU2": f"{CHASSIS}/PowerSubsystem/PowerSupplies/PSU2",
     "NIC": f"{SYS}/PCIeDevices/SLOT2",
     "NVME": f"{SYS}/Storage/1/Drives/0",
+    "GPU": [f"{SYS}/Processors/GPU{i}" for i in range(4)],
 }
 STAGED = "-Staged"
+
+
+def _related(comp: str) -> list[str]:
+    r = _RELATED[comp]
+    return r if isinstance(r, list) else [r]
 
 
 def _iso(ts: datetime | None) -> str | None:
@@ -97,7 +104,7 @@ def inventory_item(node: NodeState, view: View, item: str) -> dict | None:
         "ReleaseDate": f"{rel.date}T00:00:00+00:00" if rel else None,
         "Updateable": True,
         "Status": status(state, "OK"),
-        "RelatedItem": [link(_RELATED[comp])],
+        "RelatedItem": [link(x) for x in _related(comp)],
     }
     if staged:
         out["Description"] = "Staged image, goes live at the next host reset"

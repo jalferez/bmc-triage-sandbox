@@ -144,6 +144,28 @@ class MemoryChip(_Model):
     temp_sensor: str | None = None
 
 
+class Gpu(_Model):
+    """One accelerator module on the GPU baseboard. HBM sits on the package with it."""
+
+    id: str  # GPU0
+    model: str
+    serial: str
+    slot: str  # its PcieDevice.slot, also the part you reseat/replace
+    hbm_gb: int = 96
+    hbm_stacks: int = 4
+    power_cap_w: int = 700
+    temp_sensor: str
+    hbm_sensor: str
+    power_sensor: str
+    cpu: str = "CPU0"  # the CPU its PCIe link hangs off
+    # row remapping history lives on the GPU itself, so it survives resets and reboots
+    remapped_ce: int = 0  # rows retired for repeated correctable errors
+    remapped_ue: int = 0  # rows retired after an uncorrectable error
+    ce_total: int = 0  # aggregate (lifetime) error counts
+    ue_total: int = 0
+    reset_at: datetime | None = None  # last GPU-only reset, volatile counters restart here
+
+
 class System(_Model):
     id: str = "node01"
     model: str = "Sandbox Compute Node SCN-1"
@@ -176,6 +198,13 @@ class System(_Model):
     firmware: Firmware = Field(default_factory=Firmware)
     cpus: list[Cpu]
     memory: list[MemoryChip]
+    gpus: list[Gpu] = Field(default_factory=list)
+
+    def gpu(self, gpu_id: str) -> Gpu:
+        for g in self.gpus:
+            if g.id == gpu_id:
+                return g
+        raise KeyError(gpu_id)
 
 
 # manager
@@ -451,6 +480,7 @@ class Updates(_Model):
             "PSU2": "2.01",
             "NIC": "22.31.6",
             "NVME": "1.2.0",
+            "GPU": "1.8.2",
         }
     )
     staged: dict[str, str] = Field(default_factory=dict)  # applied at the next host reset
@@ -484,6 +514,11 @@ class SimState(_Model):
     fatal_count: dict[str, int] = Field(default_factory=dict)  # fault id -> crashes so far
     pcie_bert: list[str] = Field(default_factory=list)  # fault ids to report next boot
     ac_was_on: bool = False  # host state when facility power went away
+    # GPUs: what's been logged, so the sim only writes changes
+    gpu_logged: dict[str, str] = Field(default_factory=dict)  # fault id -> stage logged
+    gpu_ce_logged: dict[str, int] = Field(default_factory=dict)  # fault id -> CE count logged
+    gpu_throttle: dict[str, bool] = Field(default_factory=dict)  # GPU id -> slowdown logged
+    gpu_lost_boot: dict[str, datetime] = Field(default_factory=dict)  # GPU id -> boot it fell off
 
 
 # node

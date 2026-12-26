@@ -7,7 +7,7 @@ import sys
 
 from triagelab.core.actions import ActionError
 from triagelab.core.store import Store, StoreNotInitialized
-from triagelab.tools import curl, hosttools, i2c, ipmi
+from triagelab.tools import curl, gputool, hosttools, i2c, ipmi
 from triagelab.tools.common import DISCONNECT, Disconnected, Env, Usage
 
 TOOLS = {
@@ -39,6 +39,7 @@ TOOLS = {
         "lsblk": hosttools.lsblk,
         "nvme": hosttools.nvme,
         "edac-util": hosttools.edac_util,
+        "sbxgpu": gputool.sbxgpu,
         "curl": curl.curl,
         "uname": hosttools.uname,
         "hostname": hosttools.hostname,

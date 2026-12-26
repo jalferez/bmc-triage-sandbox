@@ -82,7 +82,7 @@ Things to notice:
   (the Linux root partition) has no file system mapping because the firmware
   has no ext4 driver. That's normal.
 - The long strings under each mapping are **device paths**. Read one left to
-  right: `PciRoot(0x3)/Pci(0x0,0x0)/Pci(0x0,0x0)/NVMe(0x1,...)/HD(1,GPT,...)`
+  right: `PciRoot(0x5)/Pci(0x0,0x0)/Pci(0x0,0x0)/NVMe(0x1,...)/HD(1,GPT,...)`
   is root bridge 3, the root port, the NVMe controller, namespace 1,
   partition 1. Compare with `lspci -tv` on the host: the NVMe sits behind the
   root port at `5d:00.0`.

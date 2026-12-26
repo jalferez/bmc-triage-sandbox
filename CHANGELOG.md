@@ -3,6 +3,37 @@
 Every version is a git tag. To go back to one, see [Versions](#versions) at
 the bottom.
 
+## 0.7.0 (2026-12-26)
+
+GPUs and HBM. Still one node.
+
+- Four GPUs (GPU0-GPU3, Sandbox SX-40, 96 GB HBM3 each), two per CPU on
+  PCIe Gen5 x16, linked to each other over a GPU fabric. Each has its own
+  cold plate. PSUs are 3200 W now so either one can still carry the load
+  (about 2.65 kW).
+- New host tool `sbxgpu`: status, `-q` detail, `topo`, and `reset -i N` to
+  reset one GPU without taking the host down.
+- The BMC sees each GPU over a new I2C bus 7 (temps, power, status bits,
+  error counts). 12 new sensors, 54 in total. Works even when the host has
+  lost the GPU.
+- HBM errors the way GPUs really handle them: correctable errors, a
+  contained uncorrectable error, row remapping that applies at the next GPU
+  reset, and remapping failure when a stack runs out of spare rows.
+- Thermal slowdown at 88 C: clocks drop, power drops, the job slows.
+- Redfish: GPUs under `Processors`, HBM under `Memory/GPUn_HBM` with row
+  remapping in `MemoryMetrics`, GPU firmware in `FirmwareInventory`.
+- GPU firmware with history: 1.9.0 has a bug that trains every GPU link at
+  Gen4, 1.9.1 fixes it.
+- Faults: `gpu_off_bus`, `hbm_row_remap`, `hbm_remap_failure`,
+  `gpu_pcie_gen`, and `coolant_flow_low` on any GPU plate.
+- Five GPU tickets: `gpu-slow`, `gpu-missing` (medium), `hbm-remap` (hard),
+  `hbm-remap-fail`, `gpu-fw-gen4` (expert). Ticket files renumbered so they
+  stay in difficulty order.
+- A GPU reset that didn't help doesn't cost points like a wasted part.
+- Threshold events don't flap: a sensor has to back off a little before a
+  threshold deasserts.
+- `lab map` and `lab guide` cover the GPUs. New docs/GPU.md.
+
 ## 0.6.0 (2026-12-19)
 
 For people who've never touched a server.

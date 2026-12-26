@@ -30,6 +30,10 @@ _BUS_PARTS = {
     "coolant_monitor": "coolant monitor",
     "fru_mainboard": "board FRU",
     "rtc": "clock",
+    "gpu0_mgmt": "GPU0-GPU3 mgmt",
+    "gpu1_mgmt": "",
+    "gpu2_mgmt": "",
+    "gpu3_mgmt": "",
 }
 
 
@@ -58,13 +62,13 @@ def node_map(node: NodeState) -> list[str]:
     right = [
         f" HOST  node01        [{'On' if host_on else 'Off'}]",
         " the server itself, MAIN power:",
-        " CPU0 + CPU1, memory, PCIe cards.",
+        " CPU0, CPU1, GPU0-3, memory, cards.",
         " Only runs when powered on",
         "",
         " remembers: almost nothing. dmesg",
         "   and memory errors restart at boot",
-        " tools: lspci, dmesg, edac-util, nvme,",
-        "   lsblk, efibootmgr, ipmitool",
+        " tools: lspci, dmesg, sbxgpu, nvme,",
+        "   edac-util, efibootmgr, ipmitool",
         " lab console host  (host/host)",
     ]
     gap = {1: "<- KCS ->", 3: "<- SOL ->", 5: "-power-->", 7: "<-POST--"}
@@ -94,6 +98,10 @@ def node_map(node: NodeState) -> list[str]:
     ]
     pcie_lines.append("  memory: CPU0_MEM0-3, CPU1_MEM0-3")
     pcie_lines.append("    (soldered, read via EDAC)")
+    if node.system.gpus:
+        pcie_lines.append("  GPUs: 96 GB HBM each, on the package")
+        pcie_lines.append("    (read via sbxgpu), GPU fabric")
+        pcie_lines.append("    links them to each other")
     for i in range(max(len(bmc_lines), len(pcie_lines))):
         a = bmc_lines[i] if i < len(bmc_lines) else ""
         b = pcie_lines[i] if i < len(pcie_lines) else ""
@@ -106,9 +114,11 @@ def node_map(node: NodeState) -> list[str]:
         "POST  the BMC sees the host's boot progress codes (lab status shows them)",
         "",
         "The BMC sees power, temperatures, cooling and leaks, even with the host off.",
-        "The host sees its own cards, disks and memory errors, but only while it runs.",
-        "No fans: cold plates on CPU0, CPU1 and the VRs, fed by the MANIFOLD from the",
-        "rack loop through the REAR_QD. PSU1 + PSU2 share the load, either one can run it.",
+        "It reads GPU temps and power over i2c-7, even when the host has lost a GPU.",
+        "The host sees its own cards, disks, GPUs and memory errors, only while it runs.",
+        "No fans: cold plates on the CPUs, the GPUs and the VRs, fed by the MANIFOLD",
+        "from the rack loop through the REAR_QD. PSU1 + PSU2 share the load, either one",
+        "can run it.",
         "",
         "lab map PART   one part: what it is, who sees it, how to check it",
         "lab guide      where to look first, by symptom",
@@ -167,6 +177,24 @@ def part_info(node: NodeState, part: str) -> PartInfo | None:
             "Nothing to reseat. lab power ac-cycle makes the board retrain memory. Bad memory "
             "means replacing the CPU's module (CPU0_MODULE / CPU1_MODULE).",
         )
+    if part in ("GPU", "GPUS", "HBM") or (part.startswith("GPU") and part.endswith("_HBM")):
+        return PartInfo(
+            "Four GPU modules (GPU0-GPU3) on the GPU baseboard. Each has 96 GB of HBM3 "
+            "stacked on the package, so the memory isn't a separate part: bad HBM means a new "
+            "GPU. The GPUs talk to each other over the GPU fabric, and to the CPUs over PCIe.",
+            "The HOST drives them (the sbxgpu driver): errors, row remapping, clocks, jobs. "
+            "The BMC reads each GPU's temps, power and error flags over I2C bus 7, even when "
+            "the host has lost one, and logs HBM errors in the SEL.",
+            [
+                "sbxgpu   (on the host: every GPU on one line)",
+                "sbxgpu -q -i N",
+                "dmesg | grep sbxgpu",
+                "ipmitool sdr elist | grep GPU",
+                "curl ... /redfish/v1/Systems/1/Memory/GPU0_HBM/MemoryMetrics",
+            ],
+            "Row remap pending: reset that GPU (sbxgpu reset -i N), no downtime. Remapping "
+            "failure: replace the GPU. Not on the bus: reseat it. Too hot: its cold plate.",
+        )
     if part not in targets:
         return None
     hot = targets[part]
@@ -191,6 +219,25 @@ def part_info(node: NodeState, part: str) -> PartInfo | None:
                 "ipmitool sel elist",
             ],
             f"Reseat for a bad contact, replace for a dead card. {off}",
+        )
+    gpu = next((g for g in node.system.gpus if g.slot == part), None)
+    if gpu is not None:
+        dev = next(d for d in node.pcie.devices if d.slot == part and d.kind == "endpoint")
+        return PartInfo(
+            f"{gpu.model.removeprefix('Sandbox ')} module, {gpu.hbm_gb} GB HBM3 on the "
+            f"package (PCIe {dev.bdf[5:-2]}, linked to {gpu.cpu}). Cooled by {part}_PLATE.",
+            "The HOST talks to it over PCIe through the sbxgpu driver: if it falls off the bus "
+            "the host just sees it as lost. The BMC reads its temps, power and error flags over "
+            "I2C bus 7 on its own, so the BMC can still see a GPU the host lost.",
+            [
+                f"sbxgpu -q -i {part[-1]}",
+                f"lspci -vv -s {dev.bdf[5:-2]}",
+                "dmesg | grep sbxgpu",
+                f"ipmitool sdr elist | grep {part}",
+                f"curl ... /redfish/v1/Systems/1/Processors/{part}",
+            ],
+            "Row remap pending: sbxgpu reset, no part needed. Fell off the bus: reseat. "
+            f"Remapping failure (no spare rows): replace. {off}",
         )
     if part.startswith("PSU"):
         return PartInfo(
@@ -226,6 +273,19 @@ def part_info(node: NodeState, part: str) -> PartInfo | None:
             f"Replace it, then put the BIOS settings back. {off}",
         )
     cooling = {c.id: c.name for c in node.chassis.cooling.parts}
+    if part.startswith("GPU") and part.endswith("_PLATE"):
+        g = part.removesuffix("_PLATE")
+        return PartInfo(
+            f"{cooling[part]}: the cold plate on {g}, part of the liquid cooling loop.",
+            f"No sensor watches the plate itself. You see it through {g}: its temperature "
+            "climbs while the other GPUs stay normal, then it drops into thermal slowdown.",
+            [
+                f"ipmitool sdr elist | grep {g}",
+                "sbxgpu   (look for SLOWDOWN)",
+                "ipmitool sdr type 'Cooling Device'   (is the loop itself fine?)",
+            ],
+            f"One GPU hot, loop fine: its plate is clogged, replace it. {off}",
+        )
     if part in cooling:
         return PartInfo(
             f"{cooling[part]}: part of the liquid cooling loop.",
@@ -405,6 +465,25 @@ SYMPTOMS: list[Symptom] = [
         [
             "a known bug in the new release (look for a newer one that fixes it)",
             "an update that reset settings to defaults",
+        ],
+    ),
+    Symptom(
+        "A GPU job died, a GPU is missing, or GPUs are slow",
+        "HOST first (sbxgpu and dmesg), then the BMC to see what the GPU itself reported.",
+        [
+            "sbxgpu: is every GPU there? Any RESET NEEDED, LOST, SLOWDOWN, remap column?",
+            "sbxgpu -q -i N on the odd one: ECC errors, row remapping pending/failure",
+            "dmesg | grep sbxgpu: what happened, in order",
+            "BMC: ipmitool sdr elist | grep GPU and ipmitool sel elist (HBM ECC entries)",
+            "Lost GPU but the BMC still reads its temperature? It's alive, the PCIe link isn't",
+            "All GPUs slow? Compare lspci LnkSta with LnkCap, then the GPU firmware version",
+        ],
+        [
+            "row remap pending after an HBM error (reset the GPU)",
+            "HBM out of spare rows (replace the GPU)",
+            "GPU fell off the bus (reseat)",
+            "clogged GPU cold plate (one GPU hot)",
+            "GPU firmware bug (every GPU the same)",
         ],
     ),
 ]

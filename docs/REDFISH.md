@@ -76,8 +76,9 @@ The examples below use those two.
 ```
 /redfish/v1/                              service root (no login needed)
 ├── Systems/1                             the host: power, boot, overall health
-│   ├── Processors/CPU0, CPU1
+│   ├── Processors/CPU0, CPU1, GPU0..3     GPUs: clocks, throttling, firmware
 │   ├── Memory/CPU0_MEM0 ... CPU1_MEM3     soldered LPDDR5X, each with /MemoryMetrics
+│   ├── Memory/GPU0_HBM ... GPU3_HBM       HBM3 on each GPU, /MemoryMetrics has row remapping
 │   ├── PCIeDevices/SLOT1..3, ...          link width and speed
 │   │   └── PCIeFunctions/0                vendor/device ids, class
 │   ├── Storage/1/Drives/0                 the NVMe drive
@@ -399,6 +400,9 @@ Where to look for the built-in scenarios (no spoilers on the cause):
 | bmc-fw-regression, nvme-fw, bios-update-defaults | `UpdateService/FirmwareInventory`, `LogServices/UpdateHistory/Entries`, then the release notes |
 | bmc-vlan | `Managers/1/EthernetInterfaces/eth0` (if you can reach it at all) |
 | psu-output | `Chassis/1/PowerSubsystem/PowerSupplies/PSU2` and its `/Metrics` |
+| gpu-slow, gpu-missing | `Systems/1/Processors/GPU0` ... `GPU3`: `Status`, `Throttled`, `OperatingSpeedMHz` |
+| hbm-remap, hbm-remap-fail | `Systems/1/Memory/GPUn_HBM/MemoryMetrics`: `Oem.Sandbox.RowRemapping` |
+| gpu-fw-gen4 | `UpdateService/FirmwareInventory/GPU`, the update history, `PCIeDevices/GPU0` |
 
 Hands-on work (`lab hw reseat`, `lab hw replace`) still happens at the rack,
 in your normal terminal.

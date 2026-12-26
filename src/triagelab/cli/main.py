@@ -602,6 +602,8 @@ CHEAT_SHEET = """\
   lsblk / nvme list            disks the kernel can see
   nvme smart-log /dev/nvme0    drive health
   edac-util -v                 memory errors per location since this boot
+  sbxgpu                       the four GPUs: temps, clocks, HBM errors, row remap, job
+  sbxgpu -q -i N               one GPU in detail; sbxgpu reset -i N resets just that GPU
   ipmitool sel elist           the BMC's event log, from the host side
   reboot / poweroff
   During POST: F2 or s = Setup, F11 or b = Boot Manager (UEFI shell is in there)
@@ -611,6 +613,8 @@ CHEAT_SHEET = """\
   .../redfish/v1/Managers/1/LogServices/SEL/Entries   event log (same as sel elist)
   .../redfish/v1/Chassis/1/Sensors                    sensors, Sensors/NAME for thresholds
   .../redfish/v1/Systems/1/PCIeDevices/SLOT2          LanesInUse vs MaxLanes
+  .../redfish/v1/Systems/1/Processors/GPU0            a GPU: health, clocks, throttling
+  .../redfish/v1/Systems/1/Memory/GPU0_HBM/MemoryMetrics   HBM errors, row remapping
   .../redfish/v1/UpdateService/FirmwareInventory      every firmware version
   .../redfish/v1/Managers/1/LogServices/UpdateHistory/Entries   who flashed what
   POST .../UpdateService/Actions/UpdateService.SimpleUpdate

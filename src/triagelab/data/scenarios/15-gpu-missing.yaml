@@ -1,0 +1,43 @@
+id: gpu-missing
+title: Three GPUs out of four
+difficulty: medium
+skills: [gpu, pcie, logs]
+par: 8m
+brief: |
+  TICKET 4830  node01  P2
+  Opened by: ML platform team
+
+  The training job on node01 keeps dying. It starts fine on all four GPUs,
+  runs for twenty minutes or so, then crashes with "GPU lost". After a reboot
+  it does the same thing again. We rebooted it this morning. Please fix it,
+  we've lost two days of training on this node.
+elapsed: 3h
+events:
+  - at: 0
+    fault: {type: gpu_off_bus, target: GPU2, params: {drop_after_s: 1300}}
+  - at: 1h
+    power: restart
+evidence: [gpu, dmesg]
+prefer: [reseat:GPU2]
+root_cause:
+  choices:
+    - GPU2 overheats and shuts itself down
+    - GPU2 keeps losing its PCIe connection and drops off the bus
+    - GPU2's HBM is failing
+    - a driver bug that loses a random GPU
+  answer: 2
+hints:
+  - "Which GPU? sbxgpu on the host, then dmesg | grep sbxgpu for what happened in order."
+  - "The host can't see GPU2. Can the BMC? ipmitool sdr elist | grep GPU2. A dead or overheated GPU wouldn't report a normal temperature."
+  - "lspci -vv -s 9b:00.0 and its root port 9a:00.0. A GPU that answers the BMC but not PCIe has a connection problem. Reseat it, host off."
+debrief: |
+  dmesg shows GPU2 going away all at once: PCIe reads come back as
+  0xffffffff, the root port reports Link Down, the driver says the GPU fell
+  off the bus and kills the job. No HBM errors before it, no thermal
+  slowdown. lspci shows GPU2 with "(rev ff)": it doesn't answer at all.
+
+  The BMC still reads GPU2's temperature and power over i2c-7, and they're
+  normal (it's idle, so cooler than the others). The GPU is alive and cool,
+  only its PCIe link is gone. A reboot retrains the link, which is why it
+  works for a while. That's a seating problem at the baseboard connector:
+  power off, reseat GPU2. If it comes back after a reseat, then replace it.

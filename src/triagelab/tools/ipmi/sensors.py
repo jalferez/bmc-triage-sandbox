@@ -56,6 +56,8 @@ def entity_id(entity: str | None) -> str:
     e = entity or ""
     if e.endswith("_MEM"):  # CPU0_MEM: the memory on CPU0's module
         return f"32.{int(e[3]) + 1}"
+    if e.startswith("GPU"):  # add-in card entity, instances after the slots
+        return f"11.{int(e[3:]) + 11}"
     if e.startswith("CPU"):
         return f"3.{int(e[3:]) + 1}"
     if e.startswith("PSU"):

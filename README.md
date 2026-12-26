@@ -4,7 +4,7 @@
 
 A practice lab for troubleshooting servers and BMCs, no hardware needed.
 
-It simulates a liquid-cooled compute node in Python: BMC, sensors, coolant
+It simulates a liquid-cooled GPU node in Python: BMC, sensors, four GPUs with HBM, coolant
 loop and leak detection, PSUs, I2C buses, PCIe devices, UEFI firmware and
 logs. Something breaks, and you track it down the way you would on a real
 box, with `ipmitool`, Redfish over `curl`, `lspci`, `i2cdetect` and `dmesg`.
@@ -136,11 +136,11 @@ No hints in a test, and going over par costs points. Details in
 | Area | What you get |
 |---|---|
 | BMC | `ipmitool` (sdr, sel, fru, chassis, lan, user, sol, raw, ...), `journalctl`, I2C tools, Redfish over `curl` (including UpdateService and EventService) |
-| Host | `lspci`, `dmesg`, `efibootmgr`, `lsblk`, `nvme`, `edac-util`, in-band `ipmitool` |
-| Firmware | POST codes, Setup, Boot Manager, a UEFI shell, network boot. Version history, a firmware repo with release notes, updates through Redfish (BMC, BIOS, PSU, NIC, NVMe) |
+| Host | `lspci`, `dmesg`, `sbxgpu`, `efibootmgr`, `lsblk`, `nvme`, `edac-util`, in-band `ipmitool` |
+| Firmware | POST codes, Setup, Boot Manager, a UEFI shell, network boot. Version history, a firmware repo with release notes, updates through Redfish (BMC, BIOS, PSU, NIC, NVMe, GPU) |
 | Cooling | cold plates, manifold, quick disconnects, coolant flow/pressure/temps, six leak sensors, leak power-off |
-| Hardware | 42 analog sensors, soldered LPDDR5X memory, PMBus PSUs, FRU EEPROMs, six I2C buses |
-| Faults | degraded PCIe link, fatal PCIe errors, dead I2C chip, stuck sensor, low coolant flow, leak, bad leak cable, memory training failure, ECC errors that end in a crash, PSU AC loss, failing PSU output, dead CMOS battery, NVMe dropping off the bus, BMC network misconfig, firmware with known bugs |
+| Hardware | 54 analog sensors, four GPUs with HBM3, soldered LPDDR5X memory, PMBus PSUs, FRU EEPROMs, seven I2C buses |
+| Faults | GPU off the bus, HBM errors with row remapping (pending or failed), GPU thermal slowdown, degraded PCIe link, fatal PCIe errors, dead I2C chip, stuck sensor, low coolant flow, leak, bad leak cable, memory training failure, ECC errors that end in a crash, PSU AC loss, failing PSU output, dead CMOS battery, NVMe dropping off the bus, BMC network misconfig, firmware with known bugs |
 
 Everything reads from one node, so `ipmitool`, Redfish and the host always
 agree. Time only moves when you run a command: each command replays what
@@ -154,6 +154,7 @@ happened since the last one.
 | [TUTORIAL.md](docs/TUTORIAL.md) | First ticket, step by step |
 | [COMMANDS.md](docs/COMMANDS.md) | Every command, the hardware map, injecting faults by hand |
 | [SCENARIOS.md](docs/SCENARIOS.md) | The tickets, grading, skills tests, writing your own |
+| [GPU.md](docs/GPU.md) | The GPUs and their HBM: what each side sees, row remapping, the GPU tickets |
 | [REDFISH.md](docs/REDFISH.md) | Redfish with curl from the BMC, firmware updates, event subscriptions |
 | [UEFI.md](docs/UEFI.md) | Setup, Boot Manager and the UEFI shell |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version, and how to go back to one |

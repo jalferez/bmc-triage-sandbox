@@ -151,6 +151,9 @@ def read(view: View, bus: int, addr: int, reg: int, word: bool = False) -> int:
     if m == "SBX-LEAK6":
         return _from_image(_leak_regs(view), reg, word)
 
+    if m == "SBX-GPU-SMB":
+        return _from_image(_gpu_regs(view, dev), reg, word)
+
     val = _live_byte(view, bus, addr, reg, dev)
     if word:
         hi = _live_byte(view, bus, addr, (reg + 1) & 0xFF, dev)
@@ -172,6 +175,48 @@ def _leak_regs(view: View) -> bytes:
         regs[0x03] |= bit
     regs[0x02] = len(cooling.leak_sensors)
     regs[0x04] = 1 if cooling.leak_response == "power-off" else 0
+    return bytes(regs)
+
+
+# SBX-GPU-SMB status byte (reg 0x10)
+GPU_ST_SLOWDOWN = 0x01
+GPU_ST_REMAP_PENDING = 0x04
+GPU_ST_REMAP_FAILED = 0x08
+GPU_ST_LINK_DOWN = 0x10
+GPU_ST_RESET_NEEDED = 0x20
+
+
+def _gpu_regs(view: View, dev: I2cDevice) -> bytes:
+    """A GPU's management controller: temps, power, status flags, error counts."""
+    regs = bytearray(256)
+    g = next((x for x in view.node.system.gpus if x.id == dev.fru), None)
+    if g is None:
+        return bytes(regs)
+    gv = view.gpus[g.id]
+    rd = view.readings
+
+    def val(sid: str) -> float:
+        r = rd.get(sid)
+        return r.value if r is not None and r.value is not None else 0.0
+
+    regs[0x00] = int(round(val(g.temp_sensor))) & 0xFF
+    regs[0x01] = int(round(val(g.hbm_sensor))) & 0xFF
+    watts = int(round(val(g.power_sensor)))
+    regs[0x02], regs[0x03] = watts & 0xFF, (watts >> 8) & 0xFF  # little-endian word
+    regs[0x04], regs[0x05] = g.power_cap_w & 0xFF, g.power_cap_w >> 8
+    st = 0
+    st |= GPU_ST_SLOWDOWN if gv.slowdown else 0
+    st |= GPU_ST_REMAP_PENDING if gv.remap_pending else 0
+    st |= GPU_ST_REMAP_FAILED if gv.remap_failed else 0
+    st |= GPU_ST_LINK_DOWN if gv.lost else 0
+    st |= GPU_ST_RESET_NEEDED if gv.needs_reset else 0
+    regs[0x10] = st
+    regs[0x11] = min(0xFF, g.remapped_ce)
+    regs[0x12] = min(0xFF, g.remapped_ue)
+    regs[0x14], regs[0x15] = min(0xFFFF, gv.ce_agg) & 0xFF, min(0xFFFF, gv.ce_agg) >> 8
+    regs[0x16] = min(0xFF, gv.ue_agg)
+    regs[0x20] = int(g.id[-1])  # GPU index
+    regs[0x21] = g.hbm_gb
     return bytes(regs)
 
 

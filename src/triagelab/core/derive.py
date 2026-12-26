@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from triagelab.core import firmware
 from triagelab.core.faults import parse_i2c_target
@@ -46,6 +46,15 @@ PSU_VOUT = 12.05
 PSU_EFF = 0.94
 FAILSAFE_CPU_CAP = 0.7  # CPU power when the BMC caps it
 
+# GPUs
+GPU_SLOWDOWN_C = 88.0  # the GPU drops its clocks to protect itself
+GPU_CLOCK_MHZ = 1980  # boost clock under load
+GPU_SLOW_CLOCK_MHZ = 1155
+GPU_IDLE_W = 88.0
+GPU_IDLE_DROP_C = 14.0  # how much cooler an idle GPU runs than a busy one
+GPU_SLOW_POWER = 0.62  # power left when it's in thermal slowdown
+HBM_FAULTS = ("hbm_row_remap", "hbm_remap_failure")
+
 _STAGE_ORDER = [
     BootProgress.PRIMARY_PROCESSOR_INIT,
     BootProgress.MEMORY_INIT,
@@ -71,6 +80,14 @@ FLOW_EFFECTS: dict[str, dict] = {
             "cpu0_mem_temp": 0.5,
             "cpu1_mem_temp": 0.48,
             "outlet_temp": 0.15,
+            "gpu0_temp": 0.95,
+            "gpu1_temp": 0.95,
+            "gpu2_temp": 0.95,
+            "gpu3_temp": 0.95,
+            "gpu0_hbm_temp": 0.6,
+            "gpu1_hbm_temp": 0.62,
+            "gpu2_hbm_temp": 0.6,
+            "gpu3_hbm_temp": 0.61,
         },
     },
     "CPU0_PLATE": {
@@ -100,6 +117,15 @@ FLOW_EFFECTS: dict[str, dict] = {
         },
     },
 }
+for _i in range(4):
+    # one GPU's plate clogs: that GPU and its HBM heat up, nothing else does
+    FLOW_EFFECTS[f"GPU{_i}_PLATE"] = {
+        "flow": 0.84,
+        "rise": 46.0,
+        "p_in": 12.0,
+        "p_out": -9.0,
+        "share": {f"gpu{_i}_temp": 1.0, f"gpu{_i}_hbm_temp": 0.72},
+    }
 LEAK_CTL = (5, 0x2C)
 COOLANT_MON = (5, 0x3A)
 
@@ -119,6 +145,27 @@ class Reading:
     @property
     def available(self) -> bool:
         return self.value is not None
+
+
+@dataclass
+class GpuView:
+    """What one GPU looks like right now, from the driver's side."""
+
+    id: str
+    bdf: str
+    lost: bool = False  # fell off the bus: the driver can't talk to it
+    busy: bool = False  # running the job (host up, GPU healthy)
+    ce: int = 0  # correctable HBM errors since the last reset (volatile)
+    ue: int = 0  # uncorrectable since the last reset
+    ce_agg: int = 0  # lifetime
+    ue_agg: int = 0
+    remap_pending: bool = False  # a row is waiting to be remapped at the next reset
+    remap_failed: bool = False  # no spare rows left in the bank
+    needs_reset: bool = False  # contained an uncorrectable error, idle until reset
+    slowdown: bool = False  # thermal slowdown
+    clock_mhz: int = 0
+    stack: int = 0  # HBM stack the errors come from
+    row: int = 0
 
 
 @dataclass
@@ -147,6 +194,7 @@ class View:
     psu_updating: set[str] = field(default_factory=set)  # flashing firmware, output off
     # what the chip really holds, where the BMC shows something else (firmware bug)
     raw: dict[str, float] = field(default_factory=dict)
+    gpus: dict[str, GpuView] = field(default_factory=dict)
 
     @property
     def leak_wet(self) -> list[str]:
@@ -264,6 +312,69 @@ def _psu_output(node: NodeState, now: datetime) -> tuple[set[str], set[str], dic
     return failed, warn, vout
 
 
+def _mins(a: datetime, b: datetime) -> float:
+    return max(0.0, (b - a).total_seconds() / 60)
+
+
+def hbm_row(f: Fault) -> tuple[int, int]:
+    """(stack, row) an HBM fault sits on, picked from the fault id unless the params say."""
+    rng = random.Random(f"{f.id}:{f.target}")
+    stack = int(f.params.get("stack", rng.randrange(4)))
+    row = int(f.params.get("row", rng.randrange(0x400, 0x3FFF)))
+    return stack, row
+
+
+def ue_at(f: Fault) -> datetime:
+    return f.injected_at + timedelta(seconds=float(f.params.get("ue_after_s", 0)))
+
+
+def _gpu_states(node: NodeState, now: datetime, host_up: bool) -> dict[str, GpuView]:
+    s = node.system
+    out: dict[str, GpuView] = {}
+    for g in s.gpus:
+        dev = next(d for d in node.pcie.devices if d.slot == g.slot and d.kind == "endpoint")
+        gv = GpuView(g.id, dev.bdf, ce_agg=g.ce_total, ue_agg=g.ue_total)
+        stamps = [x for x in (s.host_boot_at, g.reset_at) if x is not None]
+        start = max(stamps) if host_up and stamps else None
+        for f in node.faults:
+            if f.target != g.id:
+                continue
+            if f.type == "gpu_off_bus" and not f.resolved and host_up and s.host_boot_at:
+                when = max(f.injected_at, s.host_boot_at)
+                gv.lost |= (now - when).total_seconds() >= float(f.params["drop_after_s"])
+            if f.type not in HBM_FAULTS:
+                continue
+            gv.stack, gv.row = hbm_row(f)
+            rate = float(f.params["ce_per_min"])
+            end = f.resolved_at if f.resolved and f.resolved_at else now
+            gv.ce_agg += int(rate * _mins(f.injected_at, end))
+            t_ue = ue_at(f)
+            happened = t_ue <= end
+            if happened:
+                gv.ue_agg += 1
+            if f.resolved:
+                continue
+            if f.type == "hbm_remap_failure" and now >= t_ue:
+                gv.remap_failed = True
+            if start is None:
+                continue
+            gv.ce += int(rate * _mins(max(start, f.injected_at), now))
+            if f.type == "hbm_row_remap":
+                if now >= t_ue:
+                    gv.remap_pending = True
+                    gv.needs_reset = True
+                    gv.ue += 1 if t_ue >= start else 0
+            else:
+                # the bad row is hit again every time a job runs long enough on it
+                again = start + timedelta(seconds=float(f.params["ue_every_s"]))
+                hit = max(t_ue, again) if start > t_ue else t_ue
+                if now >= hit:
+                    gv.ue += 1
+                    gv.needs_reset = True
+        out[g.id] = gv
+    return out
+
+
 def derive(node: NodeState, now: datetime) -> View:
     # only memory status, a couple of system fields and the PCIe devices get
     # changed below, so only those are copied. Everything else in v is shared
@@ -344,6 +455,30 @@ def derive(node: NodeState, now: datetime) -> View:
                                 port.link.sta_width = 0
                                 port.link.sta_speed_gts = 2.5
 
+    # GPUs: off the bus, errors, firmware that trains them at the wrong speed
+    gpus = _gpu_states(node, now, host_up)
+    for f in node.active_faults("gpu_pcie_gen"):
+        for dev in v.pcie.devices:
+            if dev.driver != "sbxgpu" or not pcie_trained:
+                continue
+            for p in [dev] + [x for x in v.pcie.devices if x.bdf == dev.parent]:
+                if p.link:
+                    p.link.sta_speed_gts = min(float(f.params["speed_gts"]), p.link.cap_speed_gts)
+    for gv in gpus.values():
+        dev = next(d for d in v.pcie.devices if d.bdf == gv.bdf)
+        if gv.lost:
+            dev.fell_off = True
+            dev.status = Health.CRITICAL
+            for port in v.pcie.devices:
+                if port.bdf == dev.parent and port.link:
+                    port.link.sta_width = 0
+                    port.link.sta_speed_gts = 2.5
+        elif gv.remap_failed:
+            dev.status = Health.CRITICAL
+        elif gv.needs_reset:
+            dev.status = Health.WARNING
+        gv.busy = host_up and not (gv.lost or gv.needs_reset)
+
     # PSU input
     psu_lost = {f.target for f in node.active_faults("psu_ac_lost")}
     for p in v.chassis.psus:
@@ -403,11 +538,33 @@ def derive(node: NodeState, now: datetime) -> View:
         "coolant_out_temp",
         base["coolant_in_temp"] + (rise / flow_ratio if host_on else 0.4),
     )
+    # GPUs: an idle one (job died, lost, still booting) runs cooler and draws less.
+    # A hot one slows itself down and its power drops with the clocks.
+    gpu_delta = 0.0
+    for g in s.gpus:
+        gv = gpus[g.id]
+        t, h, pw = (readings.get(x) for x in (g.temp_sensor, g.hbm_sensor, g.power_sensor))
+        if t is None or t.value is None or pw is None or pw.value is None:
+            continue
+        if not gv.busy:
+            t.value -= GPU_IDLE_DROP_C
+            if h is not None and h.value is not None:
+                h.value -= GPU_IDLE_DROP_C * 0.7
+            pw.value = GPU_IDLE_W
+        elif t.value >= GPU_SLOWDOWN_C:
+            # lower clocks, less heat: it settles a few degrees above the slowdown point
+            gv.slowdown = True
+            t.value = GPU_SLOWDOWN_C + (t.value - GPU_SLOWDOWN_C) * 0.4
+            if h is not None and h.value is not None:
+                h.value = base[g.hbm_sensor] + (h.value - base[g.hbm_sensor]) * 0.65
+            pw.value *= GPU_SLOW_POWER
+        gv.clock_mhz = 0 if not gv.busy else GPU_SLOW_CLOCK_MHZ if gv.slowdown else GPU_CLOCK_MHZ
+        gpu_delta += pw.value - base[g.power_sensor]
     # power: PSUs share the load, current follows input power. A PSU with no
     # input reads 0 V in, 0 W, and the one left carries everything.
     names = [p.id.lower() for p in v.chassis.psus]
     working = [n for n in names if n.upper() not in psu_off] or names
-    total = sum(base[f"{n}_pin"] for n in names) if host_on else STANDBY_PSU_W
+    total = sum(base[f"{n}_pin"] for n in names) + gpu_delta / PSU_EFF if host_on else STANDBY_PSU_W
     for psu in names:
         pid = psu.upper()
         if pid in psu_off:
@@ -519,4 +676,5 @@ def derive(node: NodeState, now: datetime) -> View:
         psu_warn=psu_warn,
         psu_updating=psu_updating,
         raw=raw,
+        gpus=gpus,
     )

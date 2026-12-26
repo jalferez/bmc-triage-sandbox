@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 from triagelab.core import bootlog, firmware, hwerrors
 from triagelab.core.bootlog import journal
-from triagelab.core.derive import OS_BOOT_OFFSET_S, View, derive
+from triagelab.core.derive import HBM_FAULTS, OS_BOOT_OFFSET_S, View, derive, hbm_row, ue_at
 from triagelab.core.models import (
     BootProgress,
     LogEntry,
@@ -25,6 +25,7 @@ from triagelab.core.models import (
 from triagelab.core.store import Tx
 
 STEP_S = 5.0
+GPU_CLOCKS = (1980, 1155)
 MAX_STEPS = 720
 
 _STATUS_TEXT = {
@@ -76,10 +77,42 @@ def _dmesg(tx: Tx, ts: datetime, msg: str, level: str = "info") -> None:
     )
 
 
+_HIGH = ("ok", "nc_high", "c_high", "nr_high")
+_LOW = ("ok", "nc_low", "c_low", "nr_low")
+_LIMIT_FIELD = {
+    "nc_high": "upper_nc",
+    "c_high": "upper_c",
+    "nr_high": "upper_nr",
+    "nc_low": "lower_nc",
+    "c_low": "lower_c",
+    "nr_low": "lower_nr",
+}
+
+
+def _hysteresis(sensor, old: str, new: str, value: float | None) -> bool:
+    """True when a reading only just dropped back under a threshold: keep the old state.
+
+    Like a real BMC, a threshold deasserts only once the reading has moved back by a
+    margin, so a reading sitting right on the line doesn't flood the SEL.
+    """
+    if value is None:
+        return False
+    for side in (_HIGH, _LOW):
+        if old in side and new in side and side.index(new) < side.index(old):
+            limit = getattr(sensor.thresholds, _LIMIT_FIELD[old])
+            margin = 1.0 if sensor.kind is SensorKind.TEMPERATURE else abs(limit) * 0.01
+            if side is _HIGH:
+                return value > limit - margin
+            return value < limit + margin
+    return False
+
+
 def _sensor_events(tx: Tx, node: NodeState, view: View) -> None:
     for sid, r in view.readings.items():
         old = node.sim.sensor_status.get(sid, "ok")
         new = r.status
+        if new != old and _hysteresis(node.sensor(sid), old, new, r.value):
+            continue
         node.sim.sensor_status[sid] = new
         if old == new or "ns" in (old, new):
             continue  # not scanning (host off / BMC rebooting) isn't an event
@@ -704,6 +737,119 @@ def _pcie_fatal_events(tx: Tx, node: NodeState, view: View) -> None:
         return
 
 
+# GPUs
+
+JOB_ID = 48211
+
+
+def _gpu_events(tx: Tx, node: NodeState, view: View) -> None:
+    sim, s = node.sim, node.system
+    if not view.host_up or s.host_boot_at is None:
+        return
+    for g in s.gpus:
+        gv = view.gpus[g.id]
+        drv = f"sbxgpu {gv.bdf}"
+        port = next(d.parent for d in node.pcie.devices if d.bdf == gv.bdf)
+        # fell off the bus: once per boot
+        if gv.lost and sim.gpu_lost_boot.get(g.id) != s.host_boot_at:
+            sim.gpu_lost_boot = {**sim.gpu_lost_boot, g.id: s.host_boot_at}
+            f = next(x for x in node.active_faults("gpu_off_bus") if x.target == g.id)
+            t = max(f.injected_at, s.host_boot_at) + timedelta(
+                seconds=float(f.params["drop_after_s"])
+            )
+            for i, (level, msg) in enumerate(
+                [
+                    ("err", f"{drv}: {g.id}: GPU timed out, PCIe reads return 0xffffffff"),
+                    ("info", f"pcieport {port}: pciehp: Slot({g.slot}): Link Down"),
+                    ("err", f"{drv}: {g.id}: GPU has fallen off the bus"),
+                    ("err", f"{drv}: {g.id}: marked lost, job {JOB_ID} (train.py) killed"),
+                ]
+            ):
+                _dmesg(tx, t + timedelta(seconds=i * 0.002), msg, level)
+        # thermal slowdown on and off
+        was = sim.gpu_throttle.get(g.id, False)
+        if gv.slowdown != was:
+            sim.gpu_throttle = {**sim.gpu_throttle, g.id: gv.slowdown}
+            r = view.readings.get(g.temp_sensor)
+            temp = f"{r.value:.0f} C" if r and r.value is not None else "high temperature"
+            if gv.slowdown:
+                _dmesg(
+                    tx,
+                    view.now,
+                    f"{drv}: {g.id}: thermal slowdown engaged at {temp}, clocks "
+                    f"{GPU_CLOCKS[0]} -> {GPU_CLOCKS[1]} MHz",
+                    "warn",
+                )
+            else:
+                _dmesg(tx, view.now, f"{drv}: {g.id}: thermal slowdown cleared")
+    for f in node.active_faults():
+        if f.type not in HBM_FAULTS:
+            continue
+        g = s.gpu(f.target)
+        gv = view.gpus[g.id]
+        drv = f"sbxgpu {gv.bdf}"
+        stack, row = hbm_row(f)
+        where = f"stack {stack} row {row:#06x}"
+        start = max(x for x in (s.host_boot_at, g.reset_at) if x is not None)
+        # correctable errors, a line per batch
+        logged = sim.gpu_ce_logged.get(f.id, 0)
+        if sim.gpu_logged.get(f"{f.id}:period") != start.isoformat():
+            sim.gpu_logged = {**sim.gpu_logged, f"{f.id}:period": start.isoformat()}
+            logged = 0
+        if gv.ce > logged:
+            sim.gpu_ce_logged = {**sim.gpu_ce_logged, f.id: gv.ce}
+            _dmesg(
+                tx,
+                view.now,
+                f"{drv}: {g.id}: HBM correctable error, {where}, {gv.ce} since reset",
+                "warn",
+            )
+            if not sim.gpu_logged.get(f"{f.id}:ce_sel"):
+                sim.gpu_logged = {**sim.gpu_logged, f"{f.id}:ce_sel": "1"}
+                _sel(
+                    tx,
+                    view.now,
+                    "Correctable ECC",
+                    Severity.WARNING,
+                    direction="Asserted",
+                    sensor=f"{g.id} HBM",
+                    sensor_type="Memory",
+                )
+        # the uncorrectable one: once per reset period
+        if gv.ue and sim.gpu_logged.get(f"{f.id}:ue") != start.isoformat():
+            sim.gpu_logged = {**sim.gpu_logged, f"{f.id}:ue": start.isoformat()}
+            t = max(ue_at(f), start)
+            if f.type == "hbm_remap_failure" and start > ue_at(f):
+                t = start + timedelta(seconds=float(f.params["ue_every_s"]))
+            lines = [
+                ("err", f"{drv}: {g.id}: HBM uncorrectable error, {where}, contained"),
+                ("err", f"{drv}: {g.id}: job {JOB_ID} (train.py) killed: uncorrectable "
+                        "memory error on its GPU"),
+            ]  # fmt: skip
+            if f.type == "hbm_row_remap":
+                lines.append(
+                    ("warn", f"{drv}: {g.id}: row remapping pending, takes effect at the next "
+                             "GPU reset")
+                )  # fmt: skip
+            else:
+                lines.append(
+                    ("err", f"{drv}: {g.id}: row remapping failed: no spare rows left in "
+                            f"stack {stack}")
+                )  # fmt: skip
+            lines.append(("warn", f"{drv}: {g.id}: GPU needs a reset before it takes new work"))
+            for i, (level, msg) in enumerate(lines):
+                _dmesg(tx, t + timedelta(seconds=i * 0.001), msg, level)
+            _sel(
+                tx,
+                t,
+                "Uncorrectable ECC",
+                Severity.CRITICAL,
+                direction="Asserted",
+                sensor=f"{g.id} HBM",
+                sensor_type="Memory",
+            )
+
+
 def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
     m = node.manager
     if m.state is ManagerState.REBOOTING and view.bmc_up:
@@ -734,6 +880,7 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
         _ecc_events(tx, node, view)
         _nvme_events(tx, node, view)
         _pcie_fatal_events(tx, node, view)
+        _gpu_events(tx, node, view)
     node.sim_last_tick = now
     assert view is not None
     return derive(node, now)
