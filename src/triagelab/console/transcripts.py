@@ -19,20 +19,7 @@ Line = tuple[float, str]
 
 BMC_HOSTNAME = "node01-bmc"
 HOST_HOSTNAME = "node01"
-KERNEL_START_S = 3.2
-
-# i2c driver name per device model, and what it prints when it binds
-_I2C_DRIVERS = {
-    "SBX-VMON12": ("sbx-vmon", "voltage monitor, 12 channels"),
-    "SBX-PS3200-PMBUS": ("sbx-pmbus", "PMBus PSU, SBX-PS3200"),
-    "SBX-GPU-SMB": ("sbx-gpumon", "GPU management controller (temps, power, HBM errors)"),
-    "SBX-TMP-A": ("sbx-tmp", "temperature sensor"),
-    "SBX-EE256": ("at24", "256 byte EEPROM, read-only"),
-    "SBX-LEAK6": ("sbx-leak", "leak detection controller, 6 rope inputs"),
-    "SBX-CLM": ("sbx-clm", "coolant loop monitor (flow, pressure, temperature)"),
-    "SBX-VR12-PMBUS": ("sbx-pmbus", "PMBus CPU voltage regulator"),
-    "SBX-RTC": ("rtc-sbx", "real-time clock"),
-}
+KERNEL_START_S = bootlog.BMC_KERNEL_START_S
 
 
 def _k(t: float) -> str:
@@ -57,37 +44,8 @@ def bmc_boot_lines(node: NodeState) -> list[Line]:
         (3.1, "Starting kernel ..."),
         (3.2, ""),
     ]
-    t = KERNEL_START_S
-
-    def k(dt: float, msg: str) -> None:
-        nonlocal t
-        t += dt
+    for t, msg, _level in bootlog.bmc_kernel_lines(node, dead):
         out.append((t, f"{_k(t)} {msg}"))
-
-    k(0.0, "Booting Linux on physical CPU 0x0")
-    k(0.0, "Linux version 6.6.0-sbx-bmc (builder@sandbox) #1 SMP")
-    k(0.0, "Machine model: Sandbox BMC rev B")
-    k(0.0, "Memory: 1003212K/1048576K available")
-    k(0.21, "sbx-wdt 1e785000.watchdog: watchdog armed, timeout 60s")
-    k(0.18, "spi-nor spi0.0: 64 MiB flash, 2 partitions")
-
-    for bus in node.i2c.buses:
-        if bus.owner.value != "bmc":
-            continue
-        k(0.05, f"i2c i2c-{bus.id}: {bus.name}: registered, {bus.speed_khz} kHz")
-        for dev in bus.devices:
-            drv, desc = _I2C_DRIVERS.get(dev.model, ("i2c-dev", "generic device"))
-            name = f"{drv} {bus.id}-{dev.addr:04x}"
-            if (bus.id, dev.addr) in dead:
-                k(0.31, f"{name}: probe failed: no ACK from device (-6)")
-                k(0.0, f"{drv}: probe of {bus.id}-{dev.addr:04x} failed with error -6")
-            else:
-                k(0.04, f"{name}: {desc}")
-
-    k(0.4, f"sbx-eth eth0: MAC {m.mac_address}, link up 1Gbps full duplex")
-    k(0.3, "sbx-kcs 1e789024.kcs: KCS channel 3 ready for host")
-    k(0.2, "sbx-uart: ttyS4 at MMIO 0x1e784000, host SOL bridge enabled")
-    k(0.9, "Run /sbin/init as init process")
     t = 7.5
     out.append((t, ""))
     out.append((t, "Welcome to Sandbox BMC Linux!"))

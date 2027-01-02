@@ -13,6 +13,13 @@ from datetime import datetime, timedelta
 from triagelab.core import bootlog, firmware, hwerrors
 from triagelab.core.bootlog import journal
 from triagelab.core.derive import HBM_FAULTS, OS_BOOT_OFFSET_S, View, derive, hbm_row, ue_at
+from triagelab.core.i2cmap import (
+    GPU_ST_LINK_DOWN,
+    GPU_ST_REMAP_FAILED,
+    GPU_ST_REMAP_PENDING,
+    GPU_ST_RESET_NEEDED,
+    GPU_ST_SLOWDOWN,
+)
 from triagelab.core.models import (
     BootProgress,
     LogEntry,
@@ -308,6 +315,14 @@ def _journal_events(tx: Tx, node: NodeState, view: View) -> None:
                 sim.sensor_err_logged[sid] = view.now
                 src = sensor.source
                 tx.append_log(
+                    bootlog.kernel(
+                        view.now,
+                        f"{bootlog.i2c_name(node, src.bus, src.addr)}: i2c read of reg "
+                        f"{src.reg:#04x} failed: no ACK from device (-6)",
+                        "err",
+                    )
+                )
+                tx.append_log(
                     journal(
                         view.now,
                         "sbx-sensord",
@@ -366,6 +381,15 @@ def _leak_events(tx: Tx, node: NodeState, view: View) -> None:
             text, sev = _LEAK_SEL[new]
             _sel(tx, view.now, f"{name}: {text}", sev, direction="Asserted", **common)
             ch = next(ls.channel for ls in node.chassis.cooling.leak_sensors if ls.name == name)
+            leak = next(
+                (d for b in node.i2c.buses for d in b.devices if d.model == "SBX-LEAK6"), None
+            )
+            if leak is not None:
+                name_k = bootlog.i2c_name(node, 5, leak.addr)
+                what = {"wet": "wet", "open": "cable open", "fail": "no reading"}[new]
+                tx.append_log(
+                    bootlog.kernel(view.now, f"{name_k}: alert on channel {ch}: {what}", "warn")
+                )
             tx.append_log(
                 journal(view.now, "sbx-leakd", 405, f"channel {ch} ({name}): {text.lower()}", sev)
             )
@@ -434,6 +458,14 @@ def _psu_events(tx: Tx, node: NodeState, view: View) -> None:
                 **status,
             )
             _sel(tx, view.now, "Redundancy Lost", Severity.CRITICAL, direction="Asserted", **redund)
+            tx.append_log(
+                bootlog.kernel(
+                    view.now,
+                    f"{_psu_kname(node, psu.id)}: PMBus alert: STATUS_WORD "
+                    f"{PSU_NO_INPUT_STATUS:#06x} (input fault, output off)",
+                    "err",
+                )
+            )
             tx.append_log(
                 journal(
                     view.now,
@@ -611,6 +643,14 @@ def _psu_state_events(tx: Tx, node: NodeState, view: View) -> None:
         if new == "warn":
             _sel(tx, t, "Predictive failure", Severity.WARNING, direction="Asserted", **status)
             tx.append_log(
+                bootlog.kernel(
+                    t,
+                    f"{_psu_kname(node, pid)}: PMBus alert: STATUS_WORD 0x8000, STATUS_VOUT 0x20 "
+                    "(output undervoltage warning)",
+                    "warn",
+                )
+            )
+            tx.append_log(
                 journal(
                     t,
                     "sbx-sensord",
@@ -623,6 +663,14 @@ def _psu_state_events(tx: Tx, node: NodeState, view: View) -> None:
         elif new == "failed":
             _sel(tx, t, "Failure detected", Severity.CRITICAL, direction="Asserted", **status)
             _sel(tx, t, "Redundancy Lost", Severity.CRITICAL, direction="Asserted", **redund)
+            tx.append_log(
+                bootlog.kernel(
+                    t,
+                    f"{_psu_kname(node, pid)}: PMBus alert: STATUS_WORD 0x8840, STATUS_VOUT 0x10 "
+                    "(output undervoltage fault, output off)",
+                    "err",
+                )
+            )
             tx.append_log(
                 journal(
                     t,
@@ -850,6 +898,69 @@ def _gpu_events(tx: Tx, node: NodeState, view: View) -> None:
             )
 
 
+_GPU_ALERTS = (
+    (GPU_ST_SLOWDOWN, "thermal slowdown", "warn"),
+    (GPU_ST_REMAP_PENDING, "HBM row remap pending", "warn"),
+    (GPU_ST_REMAP_FAILED, "HBM row remapping failed", "err"),
+    (GPU_ST_LINK_DOWN, "PCIe link down", "err"),
+    (GPU_ST_RESET_NEEDED, "reset required", "warn"),
+)
+
+
+def _psu_kname(node: NodeState, psu_id: str) -> str:
+    dev = next(
+        d for b in node.i2c.buses for d in b.devices if d.fru == psu_id and "PMBUS" in d.model
+    )
+    return bootlog.i2c_name(node, 1, dev.addr)
+
+
+def _bmc_kernel_events(tx: Tx, node: NodeState, view: View) -> None:
+    """The BMC kernel's view of the GPUs: their management bus powers with the host."""
+    sim = node.sim
+    host_on = node.system.power_state.value == "On"
+    chips = [
+        (g, next(d for b in node.i2c.buses for d in b.devices if d.fru == g.id and b.id == 7))
+        for g in node.system.gpus
+    ]
+    if sim.bmc_host_on is None:
+        sim.bmc_host_on = host_on
+    elif host_on != sim.bmc_host_on:
+        sim.bmc_host_on = host_on
+        for g, dev in chips:
+            name = bootlog.i2c_name(node, 7, dev.addr)
+            if host_on:
+                tx.append_log(bootlog.kernel(view.now, f"{name}: {g.id} management controller up"))
+            else:
+                tx.append_log(
+                    bootlog.kernel(view.now, f"{name}: no response, GPU powered off with the host")
+                )
+        sim.gpu_smb_status = {}
+    if not host_on:
+        return
+    # SMBALERT#: the controller flags a change in its status register
+    for g, dev in chips:
+        gv = view.gpus[g.id]
+        st = 0
+        st |= GPU_ST_SLOWDOWN if gv.slowdown else 0
+        st |= GPU_ST_REMAP_PENDING if gv.remap_pending else 0
+        st |= GPU_ST_REMAP_FAILED if gv.remap_failed else 0
+        st |= GPU_ST_LINK_DOWN if gv.lost else 0
+        st |= GPU_ST_RESET_NEEDED if gv.needs_reset else 0
+        old = sim.gpu_smb_status.get(g.id, 0)
+        if st == old:
+            continue
+        sim.gpu_smb_status = {**sim.gpu_smb_status, g.id: st}
+        name = bootlog.i2c_name(node, 7, dev.addr)
+        new = [(text, lv) for bit, text, lv in _GPU_ALERTS if st & bit and not old & bit]
+        if new:
+            level = "err" if any(lv == "err" for _, lv in new) else "warn"
+            what = ", ".join(t for t, _ in new)
+            msg = f"{name}: SMBALERT: {g.id} status {st:#04x}: {what}"
+            tx.append_log(bootlog.kernel(view.now, msg, level))
+        elif st == 0:
+            tx.append_log(bootlog.kernel(view.now, f"{name}: {g.id} status 0x00: all clear"))
+
+
 def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
     m = node.manager
     if m.state is ManagerState.REBOOTING and view.bmc_up:
@@ -857,6 +968,7 @@ def _bmc_events(tx: Tx, node: NodeState, view: View) -> None:
         assert m.booted_at is not None
         for e in bootlog.bmc_start_entries(node, m.booted_at):
             tx.append_log(e)
+        node.sim.gpu_smb_status = {}  # a fresh kernel reads every GPU's status again
 
 
 def tick(tx: Tx, node: NodeState, now: datetime) -> View:
@@ -875,6 +987,7 @@ def tick(tx: Tx, node: NodeState, now: datetime) -> View:
         if view.bmc_up:
             _psu_events(tx, node, view)
             _psu_state_events(tx, node, view)
+            _bmc_kernel_events(tx, node, view)
         _aer_events(tx, node, view)
         _throttle_events(tx, node, view)
         _ecc_events(tx, node, view)

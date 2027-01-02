@@ -588,6 +588,7 @@ CHEAT_SHEET = """\
   ipmitool sensor              sensors with thresholds
   ipmitool chassis status      power and fault flags
   journalctl                   BMC daemon logs (journalctl -p warning for problems)
+  dmesg                        the BMC's own kernel: dead chips, PSU and GPU alerts
   i2cdetect -y BUS             which chips answer on a bus (-- = nothing there)
   i2cget / i2cdump             read a chip's registers
   ipmitool mc info             BMC firmware version

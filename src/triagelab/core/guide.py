@@ -56,7 +56,7 @@ def node_map(node: NodeState) -> list[str]:
         " remembers: SEL (event log),",
         "   journal, sensors, firmware",
         " tools: ipmitool, i2cdetect, i2cget,",
-        "   journalctl, curl (Redfish)",
+        "   journalctl, dmesg, curl (Redfish)",
         " lab console bmc   (admin/admin)",
     ]
     right = [

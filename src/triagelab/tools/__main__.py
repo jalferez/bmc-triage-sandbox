@@ -16,6 +16,7 @@ TOOLS = {
         "i2cdetect": i2c.i2cdetect,
         "i2cget": i2c.i2cget,
         "i2cset": i2c.i2cset,
+        "dmesg": hosttools.bmc_dmesg,
         "i2cdump": i2c.i2cdump,
         "journalctl": hosttools.journalctl,
         "curl": curl.curl,

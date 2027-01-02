@@ -39,7 +39,7 @@ POST_CODE_FW_WAIT = 0x7A  # sitting in Setup / Boot Manager / UEFI shell
 POST_CODE_NO_BOOT = 0x7B  # no bootable device
 FW_STOP_S = 16.5  # where POST hands over to the boot manager
 
-BMC_REBOOT_S = 30.0
+BMC_REBOOT_S = 30.0  # bootlog.BMC_BOOT_S has to match
 THROTTLE_C = 90.0
 STANDBY_PSU_W = 24.0
 PSU_VOUT = 12.05

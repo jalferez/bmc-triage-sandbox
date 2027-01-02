@@ -519,6 +519,10 @@ class SimState(_Model):
     gpu_ce_logged: dict[str, int] = Field(default_factory=dict)  # fault id -> CE count logged
     gpu_throttle: dict[str, bool] = Field(default_factory=dict)  # GPU id -> slowdown logged
     gpu_lost_boot: dict[str, datetime] = Field(default_factory=dict)  # GPU id -> boot it fell off
+    # the BMC's kernel: what it has already said
+    bmc_host_on: bool | None = None  # host power as the GPU management bus last saw it
+    gpu_smb_status: dict[str, int] = Field(default_factory=dict)  # GPU id -> status reg 0x10
+    bmc_dmesg_cleared: datetime | None = None  # dmesg -C on the BMC
 
 
 # node
