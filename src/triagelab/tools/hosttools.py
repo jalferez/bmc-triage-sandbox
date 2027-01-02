@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import timedelta
 
 from triagelab.console.transcripts import (
     BMC_HOSTNAME,
@@ -194,7 +195,7 @@ def lspci(env: Env, args: list[str]) -> int:
 _LEVELS = ["emerg", "alert", "crit", "err", "warn", "notice", "info", "debug"]
 
 
-def dmesg(env: Env, args: list[str]) -> int:
+def _dmesg_args(args: list[str]) -> tuple[bool, bool, bool, list[str] | None]:
     human, clear, read_clear, levels = False, False, False, None
     i = 0
     while i < len(args):
@@ -221,14 +222,10 @@ def dmesg(env: Env, args: list[str]) -> int:
         for lv in levels:
             if lv not in _LEVELS:
                 raise Usage(f"dmesg: unknown level '{lv}'")
+    return human, clear, read_clear, levels
 
-    with env.session() as s:
-        boot = s.node.system.host_boot_at
-        entries = s.tx.list_log(LogName.DMESG)
-        if clear or read_clear:
-            s.tx.clear_log(LogName.DMESG)
-    if clear:
-        return 0
+
+def _print_dmesg(entries: list[LogEntry], base, human: bool, levels: list[str] | None) -> None:
     for e in entries:
         lv = e.data.get("level", "info")
         if levels and lv not in levels:
@@ -236,8 +233,54 @@ def dmesg(env: Env, args: list[str]) -> int:
         if human:
             print(f"[{e.ts:%a %b %d %H:%M:%S %Y}] {e.message}")
         else:
-            off = (e.ts - boot).total_seconds() if boot else 0.0
-            print(f"[{off:12.6f}] {e.message}")
+            off = (e.ts - base).total_seconds() if base else 0.0
+            print(f"[{max(0.0, off):12.6f}] {e.message}")
+
+
+def dmesg(env: Env, args: list[str]) -> int:
+    human, clear, read_clear, levels = _dmesg_args(args)
+    with env.session() as s:
+        boot = s.node.system.host_boot_at
+        entries = s.tx.list_log(LogName.DMESG)
+        if clear or read_clear:
+            s.tx.clear_log(LogName.DMESG)
+    if clear:
+        return 0
+    _print_dmesg(entries, boot, human, levels)
+    return 0
+
+
+def _bmc_kernel_start(booted):
+    from triagelab.core.bootlog import BMC_BOOT_S, BMC_KERNEL_START_S
+
+    return booted - timedelta(seconds=BMC_BOOT_S - BMC_KERNEL_START_S)
+
+
+def _bmc_kernel_entries(s) -> list[LogEntry]:
+    """This BMC boot's kernel messages, after the last dmesg -C."""
+    booted = s.node.manager.booted_at
+    start = _bmc_kernel_start(booted) if booted else None
+    cleared = s.node.sim.bmc_dmesg_cleared
+    return [
+        e
+        for e in s.tx.list_log(LogName.JOURNAL)
+        if e.data.get("unit") == "kernel"
+        and (start is None or e.ts >= start)
+        and (cleared is None or e.ts > cleared)
+    ]
+
+
+def bmc_dmesg(env: Env, args: list[str]) -> int:
+    """The BMC's own kernel log: its drivers, its I2C buses, its network port."""
+    human, clear, read_clear, levels = _dmesg_args(args)
+    with env.session() as s:
+        booted = s.node.manager.booted_at
+        entries = _bmc_kernel_entries(s)
+        if clear or read_clear:
+            s.node.sim.bmc_dmesg_cleared = s.now
+    if clear:
+        return 0
+    _print_dmesg(entries, _bmc_kernel_start(booted) if booted else None, human, levels)
     return 0
 
 
@@ -270,6 +313,8 @@ def journalctl(env: Env, args: list[str]) -> int:
             continue
         if a in ("-b", "--boot"):
             this_boot = True
+        elif a in ("-k", "--dmesg"):
+            unit, this_boot = "kernel", True
         elif a in ("--no-pager", "-e", "-x", "-l", "-a"):
             pass
         elif a in ("-f", "--follow"):

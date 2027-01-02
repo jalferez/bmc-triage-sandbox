@@ -3,6 +3,20 @@
 Every version is a git tag. To go back to one, see [Versions](#versions) at
 the bottom.
 
+## 0.8.0 (2027-01-02)
+
+- `dmesg` on the BMC. It's the BMC's own kernel, not the host's: every I2C
+  chip binding at boot, chips that fail to probe or stop answering, PMBus
+  alerts from the PSUs, the leak controller's interrupts, the GPU
+  management controllers powering with the host, and GPU status alerts
+  (link down, row remap pending, remapping failed, slowdown) over i2c-7.
+  Supports `-T`, `-l`, `-C` and `-c`.
+- `journalctl -k` on the BMC shows the same lines, and they're in the
+  journal (and Redfish's Journal log) as `kernel`.
+- The BMC boot console and `dmesg` come from the same place, so they always
+  match.
+- Reading `dmesg` on the BMC counts as reading the BMC's logs when grading.
+
 ## 0.7.0 (2026-12-26)
 
 GPUs and HBM. Still one node.

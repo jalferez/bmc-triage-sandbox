@@ -119,6 +119,7 @@ then the part is the whole `CPU0_MODULE` / `CPU1_MODULE`.
 | `ipmitool chassis status` | Power state and fault flags |
 | `ipmitool power status` | Host on or off |
 | `journalctl` / `journalctl -p warning` | BMC daemon logs: failsafe, sensor read errors, leak handling |
+| `dmesg` / `dmesg -l err,warn` | The BMC's own kernel: chips that don't answer, PSU and GPU alerts. Not the host's dmesg |
 | `i2cdetect -y BUS` | Which chips answer on an I2C bus (`--` means nothing answered) |
 | `i2cget -y BUS ADDR REG` / `i2cdump -y BUS ADDR` | Read a chip's registers |
 | `ipmitool fru print` | Part numbers and serials |
@@ -262,7 +263,7 @@ to look at the PCIe link. What counts for each kind:
 |---|---|
 | `sel` | `ipmitool sel list`, `elist`, `get`, `save` (in band or out of band) |
 | `sensors` | `ipmitool sdr ...`, `ipmitool sensor ...` |
-| `journal` | `journalctl` on the BMC |
+| `journal` | `journalctl` or `dmesg` on the BMC |
 | `dmesg` | `dmesg` on the host |
 | `pcie` | `lspci`, or `pci` in the UEFI shell |
 | `i2c` | `i2cdetect`, `i2cget`, `i2cdump` |

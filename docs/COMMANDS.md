@@ -114,8 +114,9 @@ Console notes:
 |---|---|
 | `ipmitool ...` | Full list in [section 4](#4-ipmitool) |
 | `ipmitool sol activate` | Jump to the host's serial console. `exit` once logged in (Ctrl+C before that) to come back |
-| `i2cdetect`, `i2cget`, `i2cset`, `i2cdump` | BMC buses 1-6, see [section 5](#5-i2c-tools) |
-| `journalctl [-b] [-n N] [-u UNIT] [-p err\|warning] [--no-pager]` | BMC system journal |
+| `i2cdetect`, `i2cget`, `i2cset`, `i2cdump` | BMC buses 1-7, see [section 5](#5-i2c-tools) |
+| `dmesg [-T] [-l err,warn] [-C\|-c]` | The BMC's own kernel log (this BMC boot): drivers binding to each I2C chip, chips that stop answering, PMBus alerts from the PSUs, leak interrupts, GPU status alerts, the network port. Not the host's dmesg |
+| `journalctl [-b] [-k] [-n N] [-u UNIT] [-p err\|warning] [--no-pager]` | BMC system journal. `-k` is the kernel part, same as `dmesg` |
 | `curl -k -u admin:admin https://localhost/redfish/v1/...` | Redfish. GET to read, POST for actions, PATCH to change settings. See [REDFISH.md](REDFISH.md) |
 | `reboot` | Reboot the BMC. Your session drops |
 | `exit` | Log out |
@@ -124,11 +125,23 @@ Journal units you'll see: `systemd`, `sbx-statemgr`, `sbx-sensord` (sensor
 polling, logs read errors), `sbx-coold` (cooling manager: low flow, failsafe
 power cap), `sbx-leakd` (leak detection and the leak power-off),
 `sbx-seld`, `sbx-ipmid`, `sbx-redfishd`, `sbx-powerctl` (host power requests,
-leaving the firmware).
+leaving the firmware), and `kernel` (the same lines `dmesg` shows).
+
+What the BMC kernel tells you that the daemons don't:
+
+| Line | Means |
+|---|---|
+| `sbx-tmp 3-0048: probe failed: no ACK from device (-6)` | The chip didn't answer when the BMC booted |
+| `sbx-tmp 3-0048: i2c read of reg 0x00 failed: no ACK from device (-6)` | It answered before and stopped. Same chip, same address as in `i2cdetect` |
+| `sbx-pmbus 1-0059: PMBus alert: STATUS_WORD 0x2848 ...` | The PSU raised its alert line. The status word is decoded in [section 5](#5-i2c-tools) |
+| `sbx-leak 5-002c: alert on channel N: wet` | The leak controller's interrupt, before `sbx-leakd` acts on it |
+| `sbx-gpumon 7-0046: SMBALERT: GPU2 status 0x10: PCIe link down` | The GPU told the BMC itself, over I2C. Status bits are register `0x10` |
+| `sbx-gpumon 7-0044: no response, GPU powered off with the host` | Normal: the GPU bus has no power while the host is off |
+| `sbx-eth eth0.42: VLAN 42 on eth0, tagged traffic only` | The BMC's port is on a VLAN |
 
 Normal commands (`ls`, `cat`, `grep`, `less`, `hexdump`, ...) also work.
 They are the real tools from your own machine (Linux, macOS or WSL). Hardware
-tools the BMC doesn't have (`lspci`, `dmesg`, `dmidecode`, ...) say
+tools the BMC doesn't have (`lspci`, `dmidecode`, `sbxgpu`, ...) say
 `command not found` instead of showing your real machine.
 
 ---

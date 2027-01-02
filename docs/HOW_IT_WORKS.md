@@ -27,8 +27,8 @@ The thing to get first: **a server is two computers in one box.**
 | Power | **standby power**: runs whenever the cords are plugged in | **main power**: only runs when powered on |
 | OS | its own small Linux | the Linux the customer runs |
 | You get in with | `lab console bmc`, `admin` / `admin` | `lab console host`, `host` / `host` |
-| Tools | `ipmitool`, `i2cdetect`/`i2cget`, `journalctl`, `curl` (Redfish) | `lspci`, `dmesg`, `sbxgpu`, `edac-util`, `nvme`, `lsblk`, `efibootmgr` |
-| Remembers | event log (SEL), journal, firmware history: they survive host crashes and reboots | almost nothing: `dmesg` and memory error counts start fresh every boot |
+| Tools | `ipmitool`, `i2cdetect`/`i2cget`, `journalctl`, `dmesg`, `curl` (Redfish) | `lspci`, `dmesg`, `sbxgpu`, `edac-util`, `nvme`, `lsblk`, `efibootmgr` |
+| Remembers | event log (SEL), journal, firmware history: they survive host crashes and reboots. Its own `dmesg` starts over when the BMC reboots | almost nothing: `dmesg` and memory error counts start fresh every boot |
 
 The BMC exists so somebody can look after the host without being in front
 of it. It reads every sensor, keeps the event log, and can press the host's
@@ -126,6 +126,13 @@ A few things follow from this, and they're what most tickets turn on:
 | `lab bmc reset` | kept | kept | kept (host stays up) | kept | kept | kept |
 | `lab power ac-cycle` | kept | kept | **gone** | **reset** | **reset** | kept |
 | `ipmitool sel clear` | **gone** (don't, it's evidence) | kept | kept | kept | kept | kept |
+
+**`dmesg` means two different logs.** On the host it's the host's kernel:
+PCIe, drivers, disks, GPUs, memory errors. On the BMC it's the BMC's own
+kernel: its I2C chips, PSU and GPU alerts, its network port. The BMC's
+`dmesg` starts over when the BMC reboots (`lab bmc reset`, `lab power
+ac-cycle`) but keeps going through host reboots. The same lines also stay in
+the BMC journal (`journalctl -k`).
 
 If the host crashed and came back, whatever it printed before the crash is
 gone from `dmesg`. The SEL still has it. Read the SEL before you reboot

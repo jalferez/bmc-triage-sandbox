@@ -22,6 +22,11 @@ def _dmesg(boot_at: datetime, offset_s: float, msg: str, level: str = "info") ->
     )
 
 
+def _i2c_key(target: str) -> tuple[int, int]:
+    bus, addr = target.split(":")
+    return int(bus, 0), int(addr, 0)
+
+
 def _gbps(speed_gts: float, width: int) -> float:
     # 128b/130b encoding for 8 GT/s and up, 8b/10b below
     eff = 128 / 130 if speed_gts >= 8 else 0.8
@@ -35,28 +40,120 @@ def _link_str(d: PcieDevice) -> str:
 
 RTC_RESET = datetime(2025, 1, 1, tzinfo=UTC)
 
+# the BMC's own kernel. Its messages go to the journal as "kernel", which is
+# what dmesg on the BMC prints (same as journalctl -k)
+BMC_KERNEL_START_S = 3.2  # seconds after the BMC starts booting
+BMC_BOOT_S = 30.0  # keep in step with derive.BMC_REBOOT_S
+
+# i2c driver name per device model, and what it prints when it binds
+I2C_DRIVERS = {
+    "SBX-VMON12": ("sbx-vmon", "voltage monitor, 12 channels"),
+    "SBX-PS3200-PMBUS": ("sbx-pmbus", "PMBus PSU, SBX-PS3200"),
+    "SBX-GPU-SMB": ("sbx-gpumon", "GPU management controller (temps, power, HBM errors)"),
+    "SBX-TMP-A": ("sbx-tmp", "temperature sensor"),
+    "SBX-EE256": ("at24", "256 byte EEPROM, read-only"),
+    "SBX-LEAK6": ("sbx-leak", "leak detection controller, 6 rope inputs"),
+    "SBX-CLM": ("sbx-clm", "coolant loop monitor (flow, pressure, temperature)"),
+    "SBX-VR12-PMBUS": ("sbx-pmbus", "PMBus CPU voltage regulator"),
+    "SBX-RTC": ("rtc-sbx", "real-time clock"),
+}
+
+_KLEVEL_SEV = {"warn": Severity.WARNING, "err": Severity.CRITICAL, "crit": Severity.CRITICAL}
+
+
+def kernel(ts: datetime, msg: str, level: str = "info") -> LogEntry:
+    """A line from the BMC's kernel: dmesg on the BMC, and "kernel:" in its journal."""
+    return LogEntry(
+        log=LogName.JOURNAL,
+        ts=ts,
+        message=msg,
+        severity=_KLEVEL_SEV.get(level, Severity.OK),
+        data={"unit": "kernel", "level": level},
+    )
+
+
+def i2c_name(node: NodeState, bus: int, addr: int) -> str:
+    """Kernel name of an i2c chip, e.g. "sbx-tmp 3-0048"."""
+    devs = [d for b in node.i2c.buses if b.id == bus for d in b.devices]
+    dev = next((d for d in devs if d.addr == addr), None)
+    drv = I2C_DRIVERS.get(dev.model, ("i2c-dev", ""))[0] if dev else "i2c-dev"
+    return f"{drv} {bus}-{addr:04x}"
+
+
+def bmc_kernel_lines(node: NodeState, dead: set[tuple[int, int]]) -> list[tuple[float, str, str]]:
+    """(seconds after the BMC starts booting, message, level) for the BMC kernel's boot."""
+    m = node.manager
+    host_on = node.system.power_state.value == "On"
+    out: list[tuple[float, str, str]] = []
+    t = BMC_KERNEL_START_S
+
+    def k(dt: float, msg: str, level: str = "info") -> None:
+        nonlocal t
+        t += dt
+        out.append((t, msg, level))
+
+    k(0.0, "Booting Linux on physical CPU 0x0")
+    k(0.0, "Linux version 6.6.0-sbx-bmc (builder@sandbox) #1 SMP")
+    k(0.0, "Machine model: Sandbox BMC rev B")
+    k(0.0, "Memory: 1003212K/1048576K available")
+    k(0.21, "sbx-wdt 1e785000.watchdog: watchdog armed, timeout 60s")
+    k(0.18, "spi-nor spi0.0: 64 MiB flash, 2 partitions")
+    for bus in node.i2c.buses:
+        if bus.owner.value != "bmc":
+            continue
+        k(0.05, f"i2c i2c-{bus.id}: {bus.name}: registered, {bus.speed_khz} kHz")
+        for dev in bus.devices:
+            drv, desc = I2C_DRIVERS.get(dev.model, ("i2c-dev", "generic device"))
+            name = f"{drv} {bus.id}-{dev.addr:04x}"
+            if (bus.id, dev.addr) in dead:
+                k(0.31, f"{name}: probe failed: no ACK from device (-6)", "err")
+                k(0.0, f"{drv}: probe of {bus.id}-{dev.addr:04x} failed with error -6", "err")
+            elif dev.model == "SBX-GPU-SMB" and not host_on:
+                k(0.04, f"{name}: no response, GPU is powered with the host, will retry at host "
+                        "power on")  # fmt: skip
+            else:
+                k(0.04, f"{name}: {desc}")
+    k(0.4, f"sbx-eth eth0: MAC {m.mac_address}, link up 1Gbps full duplex")
+    if m.vlan_id:
+        k(0.05, "8021q: 802.1Q VLAN Support v1.8")
+        k(0.02, f"sbx-eth eth0.{m.vlan_id}: VLAN {m.vlan_id} on eth0, tagged traffic only")
+    k(0.3, "sbx-kcs 1e789024.kcs: KCS channel 3 ready for host")
+    k(0.2, "sbx-uart: ttyS4 at MMIO 0x1e784000, host SOL bridge enabled")
+    k(0.9, "Run /sbin/init as init process")
+    return out
+
 
 def bmc_start_entries(node: NodeState, at: datetime) -> list[LogEntry]:
     fw = node.manager.firmware_version
-    return [
-        LogEntry(
-            log=LogName.SEL,
-            ts=at,
-            message="Management controller firmware started",
-            sensor="BMC FW",
-            sensor_type="Management Subsystem Health",
-            direction="Asserted",
-            data={"firmware": fw},
-        ),
-        LogEntry(
-            log=LogName.EVENT,
-            ts=at,
-            message=f"BMC started, firmware version {fw}",
-        ),
-    ] + [
-        journal(at - timedelta(seconds=BMC_SERVICES_BEFORE_UP_S - i), unit, pid, msg)
-        for i, (unit, pid, msg) in enumerate(BMC_SERVICE_JOURNAL)
+    start = at - timedelta(seconds=BMC_BOOT_S)
+    dead = {_i2c_key(f.target) for f in node.active_faults("i2c_device_dead")}
+    klines = [
+        kernel(start + timedelta(seconds=off), msg, level)
+        for off, msg, level in bmc_kernel_lines(node, dead)
     ]
+    return (
+        klines
+        + [
+            LogEntry(
+                log=LogName.SEL,
+                ts=at,
+                message="Management controller firmware started",
+                sensor="BMC FW",
+                sensor_type="Management Subsystem Health",
+                direction="Asserted",
+                data={"firmware": fw},
+            ),
+            LogEntry(
+                log=LogName.EVENT,
+                ts=at,
+                message=f"BMC started, firmware version {fw}",
+            ),
+        ]
+        + [
+            journal(at - timedelta(seconds=BMC_SERVICES_BEFORE_UP_S - i), unit, pid, msg)
+            for i, (unit, pid, msg) in enumerate(BMC_SERVICE_JOURNAL)
+        ]
+    )
 
 
 # (unit, pid, message) written to the BMC journal on every BMC boot

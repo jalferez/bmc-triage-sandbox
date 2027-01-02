@@ -460,7 +460,8 @@ def evidence_of(channel: str, command: str) -> set[str]:
     elif tool == "journalctl":
         out.add("journal")
     elif tool == "dmesg":
-        out.add("dmesg")
+        # on the BMC it's the BMC's own kernel: part of its logs, not the host's
+        out.add("journal" if channel == "bmc" else "dmesg")
     elif tool == "lspci":
         out.add("pcie")
     elif tool.startswith("i2c"):
